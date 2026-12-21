@@ -1,49 +1,35 @@
 # RefundOS
 
-RefundOS tracks refund recovery cases, merchant communications and bank-credit evidence.
+RefundOS tracks refund recovery cases, merchant communications and bank-credit evidence. The existing Node engine provides authentication, owner checks, verification, reports and pilot tools.
 
-## Project layout
+## Local development
 
-```
-RefundOS/
-├── frontend/
-│   ├── package.json
-│   ├── index.html
-│   ├── vite.config.ts
-│   └── app.js, style.css and workflow modules
-├── backend/
-│   ├── main.py
-│   └── requirements.txt
-├── api/index.py
-├── server/                 # Existing Node.js refund engine
-├── tests/
-└── README.md
-```
-
-The existing frontend modules remain in place under `frontend/`. The FastAPI entry point is a gateway to the existing Node.js engine. The refund logic and SQLite migrations have not been rewritten in Python.
-
-## Run locally
-
-Install Node.js 24 or later and Python 3.11 or later.
+Use Node.js 24. The original local SQLite and private evidence directory remain available.
 
 ```powershell
-python -m pip install -r backend/requirements.txt
-npm --prefix frontend install
-python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+npm install
+npm start
+npm test
 ```
 
-In a second terminal run `npm --prefix frontend run dev` and open the URL printed by Vite. The gateway starts the original Node service on port 4174 and uses the existing `data/` directory. For the original single-server workflow, `npm start` remains available.
+Open http://127.0.0.1:4173. Keep the data directory private and back it up securely. Do not commit it.
 
-Run the original integration tests with `npm test`. Build the frontend with `npm --prefix frontend run build`.
+## Vercel pilot
 
-## Vercel
+The Vite frontend builds to `frontend/dist`. Vercel routes API requests to `api/handler.mjs`. The cloud adapter runs the existing SQLite engine in an isolated worker and stores an AES-256-GCM encrypted database snapshot in PostgreSQL. Evidence is included in that encrypted snapshot. This design is intended for a small pilot and has a 32 MB total database limit. It serializes requests using a PostgreSQL advisory lock and is unsuitable for high traffic. It does not use Vercel Blob.
 
-The Vite build produces `frontend/dist`. The Python function in `api/` forwards API requests to a persistent RefundOS service. Set `REFUNDOS_BACKEND_URL` to that service's HTTPS origin in the Vercel project. Without it, API requests return 503 on Vercel.
+1. Create a Neon PostgreSQL Free project, or install the Neon integration on the Vercel project.
+2. Set `DATABASE_URL` to its TLS connection string in Vercel Production environment variables.
+3. Generate a unique 32-byte encryption key, represented as 64 hex characters, and set it as `REFUNDOS_STORAGE_KEY` in Vercel Production. Keep a secure backup of the key. Losing it makes the stored data unreadable. Never commit it.
+4. Set `REFUNDOS_ORIGIN` to the exact public HTTPS origin, such as `https://refund-os.vercel.app`.
+5. Redeploy and verify registration, cross-account access, uploads, download, deletion and persistence across requests.
 
-Deploy the existing Node service to a host with persistent disk before using real data. Configure its `REFUNDOS_ORIGIN` to the exact public Vercel HTTPS origin, set `NODE_ENV=production`, bind to the host's assigned port and set `REFUNDOS_HOST=0.0.0.0` where required. Use a private persistent data directory and secure backups. Vercel's function filesystem cannot provide durable SQLite or private evidence storage. A full Python backend and managed-storage migration remain separate work.
+For example, generate a key locally with `node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))"`. Enter it directly in the Vercel environment settings. Do not share it in chat.
 
-Do not commit `data/`, credentials or uploaded documents. The gateway does not send messages or provide a bank connection.
+The cloud environment starts with an empty database. Local records and documents are never uploaded automatically. Online uploads are limited to 3 MB. OCR utilities are optional and may be unavailable on Vercel, so manual review may be needed. Existing local data can be retained locally.
 
-## Existing functionality
+Neon and Vercel free allowances have usage limits. Monitor usage and backups. Provider backups may retain historical snapshots after deletion. A production rollout needs a reviewed relational database and private object-storage design, distributed operational monitoring, and a security review.
 
-The existing recovery workflow, verification, communication analysis, evidence management, follow-ups, reports, pilot controls and privacy features remain in the Node engine. See the reports in this repository for detailed behavior and limitations.
+## Tests and reports
+
+Run `npm test` for the local workflow and cloud-worker tests. Run `npm --prefix frontend ci` followed by `npm --prefix frontend run build` for the frontend build. A live Neon integration must also be verified after configuration. The existing security and pilot reports describe the earlier local implementation.

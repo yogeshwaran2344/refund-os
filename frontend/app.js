@@ -156,7 +156,7 @@ function caseFields(item = {}) {
 }
 const docForm = (refundId = '') => `<form id="document-form" data-refund="${refundId}"><div class="field-grid">
   ${select('kind', 'Evidence type', state.kinds, state.kinds[0])}
-  ${input('file', 'PDF, JPG or PNG (up to 5 MB)', '', 'file', 'required accept=".pdf,.png,.jpg,.jpeg"')}
+  ${input('file', 'PDF, JPG or PNG (up to 3 MB)', '', 'file', 'required accept=".pdf,.png,.jpg,.jpeg"')}
   <div class="field-grid wide statement-range" hidden>${input('coverageStart', 'Statement start', '', 'date')}${input('coverageEnd', 'Statement end', '', 'date')}</div>
   </div><p class="form-note">RefundOS uses this file to help verify your case. Remove unrelated sensitive information before uploading.</p>
   <div class="form-actions">${submit('Upload evidence', 'upload')}</div></form>`;
@@ -346,7 +346,7 @@ function recoveryDialog(code) {
 async function upload(form) {
   const fields = formData(form);
   const file = fields.file;
-  if (!file?.size || file.size > 5 * 1024 * 1024) throw Error('Choose a PDF, JPG, or PNG file up to 5 MB.');
+  if (!file?.size || file.size > 3 * 1024 * 1024) throw Error('Choose a PDF, JPG, or PNG file up to 3 MB.');
   if (!window.confirm('Allow RefundOS to store and process this evidence to verify your refund? Redact full card and account numbers. Remove any passwords, PINs, CVVs or OTPs before uploading.')) throw Error('Upload cancelled.');
   const encoded = await new Promise((done, reject) => {
     const reader = new FileReader();

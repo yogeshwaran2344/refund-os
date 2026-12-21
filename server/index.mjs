@@ -2,9 +2,9 @@ import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, createHash, argon2, scrypt as derive, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
-import { writeFileSync } from 'node:fs';
-import { resolve, extname } from 'node:path';
+import { mkdir, readFile as fsReadFile, writeFile as fsWriteFile, unlink as fsUnlink } from 'node:fs/promises';
+import { writeFileSync as fsWriteFileSync } from 'node:fs';
+import { resolve, extname, basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verify, reconcileSplit } from './verification.mjs';
 import { kinds, fileType, extract } from './documents.mjs';
@@ -22,6 +22,34 @@ const files = resolve(data, 'evidence');
 const web = fileURLToPath(new URL('../frontend/', import.meta.url));
 await mkdir(files, { recursive: true, mode: 0o700 });
 const db = new DatabaseSync(resolve(data, 'refundos.sqlite'));
+// Cloud workers keep evidence in the encrypted database snapshot. Local installs
+// continue using the existing private evidence directory.
+const cloud = process.env.REFUNDOS_CLOUD_WORKER === '1';
+if (cloud) db.exec('PRAGMA secure_delete=ON');
+if (cloud) db.exec('CREATE TABLE IF NOT EXISTS evidence_content(name TEXT PRIMARY KEY, content BLOB NOT NULL)');
+if (cloud) db.exec('CREATE TABLE IF NOT EXISTS cloud_rate_limits(key TEXT PRIMARY KEY, count INTEGER NOT NULL, until INTEGER NOT NULL)');
+const evidencePath = path => cloud && dirname(path) === files;
+function writeFileSync(path, content, options) {
+  if (evidencePath(path)) db.prepare('INSERT INTO evidence_content VALUES (?,?)').run(basename(path), content);
+  else fsWriteFileSync(path, content, options);
+}
+async function writeFile(path, content, options) {
+  if (!evidencePath(path)) return fsWriteFile(path, content, options);
+  db.prepare('INSERT INTO evidence_content VALUES (?,?)').run(basename(path), content);
+  // Extraction tools may need a temporary file. It is removed with the worker directory.
+  await fsWriteFile(path, content, options);
+}
+async function readFile(path) {
+  if (!evidencePath(path)) return fsReadFile(path);
+  const row = db.prepare('SELECT content FROM evidence_content WHERE name=?').get(basename(path));
+  if (!row) throw Object.assign(new Error('Evidence not found'), { code: 'ENOENT' });
+  return Buffer.from(row.content);
+}
+async function unlink(path) {
+  if (!evidencePath(path)) return fsUnlink(path);
+  db.prepare('DELETE FROM evidence_content WHERE name=?').run(basename(path));
+  await fsUnlink(path).catch(error => { if (error.code !== 'ENOENT') throw error; });
+}
 db.exec(`
   PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
   CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
@@ -173,6 +201,18 @@ async function validPassword(password, stored) {
 const attempts = new Map();
 function throttle(req, mode) {
   const time = Date.now();
+  if (cloud) {
+    const key = digest(mode + ':' + (req.headers['x-refundos-client-ip'] || 'unknown'));
+    const entry = get('SELECT * FROM cloud_rate_limits WHERE key=?', key);
+    if (!entry || time > entry.until) {
+      run('INSERT OR REPLACE INTO cloud_rate_limits VALUES (?,?,?)', key, 1, time + 600000);
+    } else {
+      run('UPDATE cloud_rate_limits SET count=count+1 WHERE key=?', key);
+      if (entry.count >= 15) fail(429, 'Too many attempts. Try again in ten minutes.');
+    }
+    run('DELETE FROM cloud_rate_limits WHERE until < ?', time);
+    return;
+  }
   if (attempts.size > 500) for (const [key, value] of attempts) if (time > value.until) attempts.delete(key);
   const key = mode + ':' + req.socket.remoteAddress;
   let entry = attempts.get(key);
@@ -502,7 +542,7 @@ async function api(req, res, url) {
     }
     const type = fileType(buffer);
     if (!type || (ext !== type && !(ext === 'jpeg' && type === 'jpg'))) fail(400, 'Upload a valid PDF, JPG, or PNG file.');
-    if (buffer.length > 5 * 1024 * 1024) fail(413, 'Files can be up to 5 MB.');
+    if (buffer.length > (cloud ? 3 : 5) * 1024 * 1024) fail(413, cloud ? 'Files can be up to 3 MB online.' : 'Files can be up to 5 MB.');
     const coverageStart = date(input.coverageStart, 'statement start');
     const coverageEnd = date(input.coverageEnd, 'statement end');
     if (Boolean(coverageStart) !== Boolean(coverageEnd) || coverageEnd < coverageStart || coverageEnd > today()) fail(400, 'Enter a complete, valid statement range.');
@@ -712,7 +752,7 @@ const memory = createCaseMemory({ all, body, send, fail, assistant, communicatio
 const pilot = createPilot({ db, all, get, run, body, send, fail, throttle, digest, audit, summary, owned });
 const staticFiles = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'],
   '/privacy': ['privacy.html', 'text/html'], '/terms': ['terms.html', 'text/html'], '/communications.js': ['communications.js', 'text/javascript'], '/refund-assistant.js': ['refund-assistant.js', 'text/javascript'], '/pilot.js': ['pilot.js', 'text/javascript'], '/recovery.js': ['recovery.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] };
-const server = createServer(async (req, res) => {
+export const server = createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -734,5 +774,11 @@ const server = createServer(async (req, res) => {
   }
 });
 server.listen(Number(process.env.PORT || 4173), process.env.REFUNDOS_HOST || '127.0.0.1', () => {
-  console.log(`RefundOS listening on http://${server.address().address}:${server.address().port}`);
+  if (!cloud) console.log(`RefundOS listening on http://${server.address().address}:${server.address().port}`);
 });
+export async function closeCloudWorker() {
+  await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  await evidenceSweep;
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  db.close();
+}
