@@ -1,6 +1,7 @@
 import { refundAssistantUI } from '/refund-assistant.js';
 import { pilotViews } from '/pilot.js';
 import { recoveryUI } from './recovery.js';
+import { caseLayout } from './case-layout.js';
 
 const icons = {
   logo: '<path d="M7 11a6 6 0 0 1 10-3l2 2m0-5v5h-5m3 3a6 6 0 0 1-10 3l-2-2m0 5v-5h5"/><path d="m11 12 1 1 2-2"/>',
@@ -224,13 +225,14 @@ function casePanels(record, journey = null) {
   return {
     timing: recovery.timing(record, journey),
     proof: recovery.proof(record),
-      verification: section('Actual Refund Verification', 'Compare credits with the expected amount.', assessment +
+      verification: '<div><h3>Bank credit matching</h3>' + assessment +
         `<div class="analysis-content"><strong>Calculation</strong><p>Original payment ${money(item.original)} · Expected ${money(item.expected)} · Bank credits counted ${money(item.bankReceived)} · Remaining bank amount ${money(Math.max(0,item.expected - item.bankReceived))}</p></div>` + checklist + credits(item) +
-      recovery.verification(record), button('Add credit', 'credit-dialog', 'button outline', 'plus')),
-    escalation: section('Action Centre', 'Prepare a complaint, draft a follow-up, or manage reminders.',
-      complaints + recovery.escalation(record) + reminderRows(item.reminders, true, item.id) +
+      button('Add credit', 'credit-dialog', 'button outline', 'plus') + recovery.verification(record) + '</div>',
+    escalation: '<div><p>Prepare an editable follow-up or complaint. Nothing is sent automatically.</p>' +
+      recovery.escalation(record) + (item.complaints.length ? '<h3>Saved complaints</h3>' + complaints : '') +
       '<div class="recovery-body row-actions">' + button('Generate complaint', 'complaint-dialog', 'button outline', 'spark') +
-      button('Schedule follow-up', 'reminder-dialog', 'button outline', 'calendar') + '</div>'),
+      button('Schedule follow-up', 'reminder-dialog', 'button outline', 'calendar') + '</div>' +
+      (item.reminders.length ? reminderRows(item.reminders, true, item.id) : '') + '</div>',
     tools: '<div class="row-actions">' + button('Edit transaction', 'edit-case', 'button outline') +
       button('Delete case', 'delete-case', 'button danger-quiet') + '</div>',
     pilot: state.pilot?.participant ? pilotUi.caseActions(item) : ''
@@ -241,16 +243,20 @@ function casePage(item, record) {
   const panels = casePanels(record);
   const open = item.assistantId ? link('refund-assistant/' + item.assistantId, 'Open refund journey', 'button primary', 'activity') :
     button('Start guided recovery', 'assistant-adopt', 'button primary', 'activity', 'data-id="' + item.id + '"');
-  return pageHead(esc(item.merchant), esc(item.category), open + panels.tools) +
-    panels.timing +
-    section('Evidence Management', 'Review pickup, delivery, and financial evidence.', evidenceCards(item.documents) + panels.proof,
-      button('Upload evidence', 'upload-dialog', 'button outline', 'upload')) +
-      `<div id="verification">${panels.verification}</div><div id="case-actions">${panels.escalation}</div>` +
-    section('Case Closure and Recovery Report', 'Review the verified balance and keep a copy of your case history.',
-      '<div class="recovery-body">' + badge(item.status) + '<ol>' + item.activity.slice().reverse()
-        .map(event => '<li>' + date(event.created) + ' · ' + esc(event.description) + '</li>').join('') + '</ol>' +
-      '<a class="button outline" href="/api/refunds/' + item.id + '/evidence-report">Download case recovery report</a></div>') +
-    panels.pilot;
+  const summary = `<div class="section-head">${badge(item.status)}</div><dl class="fact-grid">
+    <div><dt>Expected refund</dt><dd>${money(item.expected)}</dd></div>
+    <div><dt>Verified bank credits</dt><dd>${money(item.bankReceived)}</dd></div>
+    <div><dt>Remaining bank amount</dt><dd>${money(Math.max(0,item.expected - item.bankReceived))}</dd></div></dl>
+    <p>${esc(item.action)}</p>`;
+  const timeline = '<ol class="assistant-timeline">' + item.activity.slice().reverse()
+    .map(event => '<li>' + date(event.created) + ' · ' + esc(event.description) + '</li>').join('') +
+    '</ol><details><summary>Timing and policy</summary>' + panels.timing + '</details>';
+  const messages = (record.details.communications || []).map(entry => `<article><h3>${date(entry.date)} · ${esc(entry.direction)}</h3><pre class="communication-original">${esc(entry.text)}</pre></article>`).join('');
+  const evidence = button('Upload evidence', 'upload-dialog', 'button outline', 'upload') + evidenceCards(item.documents) + panels.proof +
+    (messages ? '<h3>Saved communications</h3>' + messages : '');
+  const next = panels.escalation + `<div class="row-actions">${open}<a class="button outline" href="/api/refunds/${item.id}/evidence-report">Download case report</a></div>` + panels.pilot;
+  return pageHead(esc(item.merchant), esc(item.category), panels.tools) +
+    caseLayout({ summary, timeline, evidence, verification:panels.verification, next });
 }
 
 function settings() {

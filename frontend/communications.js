@@ -50,7 +50,7 @@ export function communicationUI({ api, input, textarea, submit, button, esc, dat
   }
   async function view(id) {
     const { entries, conflicts, legacy } = await api(endpoint(id));
-    return `<section class="panel padded roomy"><div class="section-head"><div><h2>Communication Intelligence</h2>
+    return `<div><div class="section-head"><div><h3>Merchant communications</h3>
       <p>Analyze merchant messages and confirm any change yourself. A merchant’s confirmation does not verify a bank credit.</p></div>
       ${button('Upload communication', 'assistant-communication-upload', 'button outline', '', 'data-id="' + id + '"')}</div>
       <form id="assistant-communication-text" data-id="${id}"><div class="field-grid">${sourceSelect('source', false)}
@@ -63,7 +63,7 @@ export function communicationUI({ api, input, textarea, submit, button, esc, dat
         </ul><p>Review the original messages before deciding which update applies.</p></aside>` : ''}
       <h3>Communication timeline</h3>
       ${legacy.length ? '<details><summary>Earlier communications and saved drafts</summary>' + legacy.map(entry => '<article><h4>' + date(entry.date) + ' · ' + esc(entry.direction) + '</h4><pre class="communication-original">' + esc(entry.text) + '</pre></article>').join('') + '</details>' : ''}${entries.map(entry => entryCard(entry,id)).join('') || '<p>No communications added yet.</p>'}
-    </section>`;
+    </div>`;
   }
   async function submitForm(form, values) {
     const id = Number(form.dataset.id);

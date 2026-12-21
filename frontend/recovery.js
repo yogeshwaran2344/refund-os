@@ -65,7 +65,7 @@ export function recoveryUI(context) {
     const prefix = 'case/' + record.item.id + '/';
     return '<div class="recovery-body">' +
       form(prefix + 'follow-up', select('variant','Follow-up tone',['Polite','Firm','Escalation'],'Polite'), 'Generate follow-up','POST') +
-      linkPdf(prefix + 'chargeback','Download card dispute summary') + '</div>';
+      (['Credit card','Debit card'].includes(record.item.method) ? linkPdf(prefix + 'chargeback','Download card dispute summary') : '') + '</div>';
   }
   function verification(record) {
     const { item, details, analysis } = record;
@@ -80,19 +80,20 @@ export function recoveryUI(context) {
       ' · Recorded ' + money(component.received) + ' · Pending ' + money(component.pending) + '</small></span>' +
       button('Edit component','edit-component','button outline','', 'data-id="' + esc(component.id) + '"') +
       remove(prefix+'components',component.id) + '</div>').join('');
-    return panel('Expected refund calculator','Enter amounts supported by the receipt or policy. Corrections require a reason.',
+    const advanced = (label, content) => `<details class="advanced-tool"><summary>${label}</summary>${content}</details>`;
+    return advanced('Adjust expected refund amount', panel('Expected refund calculator','Enter amounts supported by the receipt or policy. Corrections require a reason.',
         form(prefix+'calculator', [
           ['price','Original price (₹)'], ['discount','Discount (₹)'], ['coupon','Coupon (₹)'], ['cancellation','Cancellation fee (₹)'],
           ['shipping','Shipping deduction (₹)'], ['other','Other deductions (₹)'], ['override','Manual expected amount (₹)']
         ].map(([key,label]) => number(key,label,major(calc[key]) || (key === 'price' ? item.original/100 : ''),key==='price')).join('') +
           textarea('note','Correction reason or source',calc.note || '', 'maxlength="800"'),'Calculate refund') +
         (analysis.calculator ? factList([['Calculated expected',money(analysis.calculator.expected)],['Deductions',money(analysis.calculator.deductions)],
-          ['Verified credits received',money(item.received)],['Unexplained difference',money(analysis.calculator.difference)]]) : '')) +
-      panel('Split payment checker','Assign accepted bank credits to each payment component. Confirm noncash credits using their own evidence and credit date.',
+          ['Verified credits received',money(item.received)],['Unexplained difference',money(analysis.calculator.difference)]]) : ''))) +
+      advanced(details.components.length ? 'Split payment details' : 'Add a split payment', panel('Split payment checker','Assign accepted bank credits to each payment component. Confirm noncash credits using their own evidence and credit date.',
         split + factList([['Allocated purchase',money(analysis.components.reduce((sum,x) => sum+x.paid,0)) + ' of ' + money(item.original)],
           ['Allocated expected refund',money(analysis.components.reduce((sum,x) => sum+x.expected,0)) + ' of ' + money(item.expected)],
           ['Bank recovered',money(item.bankReceived)],['Noncash recovered',money(item.noncashReceived)]]) +
-        componentForm(item,details.components))  +
+        componentForm(item,details.components))) +
       (item.category === 'Subscription cancellation' || details.subscription ? panel('Credits and debits after cancellation','Review possible charges after cancellation using uploaded statement evidence.',
         form(prefix+'subscription','<input type="hidden" name="action" value="configure">' +
           input('cancelled','Cancellation date',details.subscription?.cancelled || item.cancelled,'date','required max="'+today()+'"') +

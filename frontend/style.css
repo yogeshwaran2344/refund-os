@@ -231,3 +231,9 @@ input[type="checkbox"], input[type="radio"], progress { accent-color: var(--acce
 .dashboard-cases { list-style:none; margin:0; padding:0 1.25rem 1rem; }
 .dashboard-cases li { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem 1rem; padding:.65rem 0; border-bottom:1px solid var(--line, #ddd); }
 .dashboard-cases li > :last-child { margin-left:auto; }
+
+.case-section { margin-bottom: 1rem; scroll-margin-top: 5rem; }
+.case-section > h2 { margin-bottom: 1rem; }
+.case-section details { margin-block: .8rem; }
+.case-section summary { cursor: pointer; font-weight: 600; }
+.advanced-tool { border-top: 1px solid var(--line, #ddd); padding-top: .8rem; }

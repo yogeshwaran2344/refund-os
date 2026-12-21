@@ -1,4 +1,5 @@
-import { communicationUI } from '/communications.js';
+import { communicationUI } from './communications.js';
+import { caseLayout } from './case-layout.js';
 
 const fields = {
   merchant: ['Merchant', 'text'], category: ['Refund category', 'choice'], product: ['Product or service', 'text'],
@@ -55,8 +56,8 @@ export function refundAssistantUI({ api, state, input, textarea, submit, link, b
         ${fieldControl(gap.key, item.fields[gap.key])}
         <div class="row-actions">${submit('Save answer')}${gap.optional ? action('I don’t have it', 'assistant-skip-order', item.id) : ''}</div>
       </form></section>` : '';
-    return nextQuestion + `<section class="panel padded roomy" id="case-details">
-      <h2>Review case information</h2><p>Review any suggestions against the original evidence. You can leave an unknown field blank and return later.</p>
+    return nextQuestion + `<div id="case-details">
+      <h3>Review case information</h3><p>Review any suggestions against the original evidence. You can leave an unknown field blank and return later.</p>
       <form id="assistant-details" data-id="${item.id}">
         <div class="field-grid">${Object.keys(fields).map(key => `<div>${fieldControl(key, item.fields[key])}
           <small>${sourceNames[item.sources[key]?.type || 'unknown']}</small>${suggestions(item,key)}</div>`).join('')}</div>
@@ -72,13 +73,13 @@ export function refundAssistantUI({ api, state, input, textarea, submit, link, b
         <div class="form-actions">${submit(item.refundId ? 'Save details' : 'Save draft')}
           ${!item.refundId ? '<button class="button primary" type="submit" name="activate" value="yes">Start verification</button>' : ''}
         </div>
-      </form></section>`;
+      </form></div>`;
   }
 
   function progress(item) {
     if (!item.refundId) return '';
     const visited = new Set(item.timeline.filter(event => event.type === 'stage').map(event => event.stage));
-    return `<section class="panel padded roomy"><h2>Return milestones</h2>
+    return `<div><h3>Return milestones</h3>
       <ol class="assistant-progress">${stages.map(stage => `<li${stage.key === item.stage ? ' aria-current="step"' : ''}>
         <span>${esc(stage.label)}</span><small>${stage.key === item.stage ? 'Current' : visited.has(stage.key) ? 'Recorded' : 'Unrecorded'}</small></li>`).join('')}</ol>
       <form id="assistant-progress" data-id="${item.id}">
@@ -86,46 +87,50 @@ export function refundAssistantUI({ api, state, input, textarea, submit, link, b
         ${textarea('note', 'Progress note (optional)', '', 'maxlength="1000"')}
         <label><input name="confirm" type="checkbox" required> I confirm this milestone happened.</label>
         <div class="form-actions">${submit('Save progress')}</div>
-      </form></section>`;
+      </form></div>`;
   }
   function evidence(item, proof = '') {
-    return `<section class="panel padded roomy" id="evidence"><h2>Evidence Management</h2>
+    return `<div><h3>Documents</h3>
       <p>Upload receipts, invoices, confirmations, screenshots or plain-text email files. Remove unnecessary financial details first.</p>
       ${action('Upload evidence', 'assistant-upload', item.id)}${proof}
       ${item.documents.length ? `<ul>${item.documents.map(doc => `<li><a href="/api/documents/${doc.id}">${esc(doc.name)}</a>
         · ${esc(doc.kind)}${doc.stage ? ' · ' + esc(title(doc.stage)) : ''}</li>`).join('')}</ul>` : '<p>No evidence attached yet.</p>'}
-    </section>`;
+    </div>`;
   }
   function history(item) {
     if (!item.timeline.length) return '';
-    return `<section class="panel padded roomy" id="case-history">${item.refundId ? '<h2>Case Closure and Recovery Report</h2><p>Review the recorded milestones and verified balance before closing.</p><div class="row-actions"><a class="button outline" href="/api/refunds/' + item.refundId + '/evidence-report">Download case recovery report</a>' + (item.stage !== 'resolved' ? action('Resolve case', 'assistant-close', item.id) : '') + '</div>' : '<h2>Case timeline</h2>'}<ol class="assistant-timeline">
+    return `<div id="case-history"><ol class="assistant-timeline">
       ${item.timeline.map(event => `<li><time datetime="${esc(event.created)}">${date(event.created.slice(0,10))}</time> ·
         ${event.type === 'stage' ? esc(title(event.stage)) + (event.note ? ' · ' + esc(event.note) : '') :
           event.type === 'evidence' ? '<a href="/api/documents/' + event.documentId + '">' + esc(event.name) + '</a>' +
-            (event.stage ? ' · ' + esc(title(event.stage)) : '') : esc(event.description)}</li>`).join('')}</ol></section>`;
+            (event.stage ? ' · ' + esc(title(event.stage)) : '') : esc(event.description)}</li>`).join('')}</ol></div>`;
   }
   function caseMemory(item) {
-    return '<section class="panel padded roomy"><h2>Ask about this case</h2>' +
+    return '<div><h3>Ask about this case</h3>' +
       '<p>Ask about your balance, evidence, latest merchant update, or what to do next. Answers use your saved case records.</p>' +
       '<form id="assistant-question" data-id="' + item.id + '">' +
       input('question','Your question','','text','required maxlength="350" placeholder="Has my refund arrived?"') +
-      '<div class="form-actions">' + submit('Ask RefundOS') + '</div></form><div data-answer aria-live="polite"></div></section>';
+      '<div class="form-actions">' + submit('Ask RefundOS') + '</div></form><div data-answer aria-live="polite"></div></div>';
   }
   const region = (id, content) => '<div id="' + id + '" tabindex="-1">' + content + '</div>';
   function detail(item, communication, panels = {}) {
-    return pageHead(esc(item.fields.merchant || 'Refund recovery case'), esc(item.fields.product || 'Return or cancellation'), listLink() + (panels.tools || '')) +
-      `<section class="panel padded roomy"><div class="section-head"><div><h2>Recovery status</h2>
-      <p>${esc(item.recommendation)}</p></div>${badge(item.needsReview ? 'Verification needs review' : item.refundId ? title(item.stage) : 'Draft')}</div>
+    const summary = `<div class="section-head"><p>${esc(item.recommendation)}</p>${badge(item.needsReview ? 'Verification needs review' : item.refundId ? title(item.stage) : 'Draft')}</div>
       <dl class="fact-grid"><div><dt>Original payment</dt><dd>${moneyOrUnknown(asMinor(item.fields.original))}</dd></div>
         <div><dt>Expected refund</dt><dd>${moneyOrUnknown(asMinor(item.fields.expected))}</dd></div>
         <div><dt>Verified amount received</dt><dd>${moneyOrUnknown(item.received)}</dd></div>
         <div><dt>Remaining unverified</dt><dd>${moneyOrUnknown(item.remaining)}</dd></div>
         <div><dt>Expected refund date</dt><dd>${item.expectedDate ? date(item.expectedDate) : 'Unknown · evidence required'}</dd></div></dl>
       ${item.needsReview ? '<p role="status">The recorded verification milestone needs review.</p>' : ''}
-      ${item.verification ? `<p>${esc(item.verification.explanation)}</p>` : ''}
-      </section>` + caseMemory(item) + (!item.refundId ? evidence(item) + detailsForm(item) + region('communications', communication) :
-      region('journey', panels.timing + progress(item)) + evidence(item, panels.proof) + region('communications', communication) +
-      region('verification', panels.verification) + region('case-actions', panels.escalation) + detailsForm(item)) + history(item) + (panels.pilot || '');
+      ${item.refundId ? '<details><summary>Edit case details</summary>' + detailsForm(item) + '</details>' : ''}`;
+    const timeline = history(item) + (item.refundId ? '<details><summary>Update milestones</summary>' + progress(item) + '</details>' +
+      '<details><summary>Timing and policy</summary>' + (panels.timing || '') + '</details>' : '');
+    const next = (item.refundId ? (panels.escalation || '') +
+      '<div class="row-actions"><a class="button outline" href="/api/refunds/' + item.refundId + '/evidence-report">Download case report</a>' +
+      (item.stage !== 'resolved' ? action('Resolve case', 'assistant-close', item.id) : '') + '</div>' : detailsForm(item)) +
+      '<details><summary>Ask about this case</summary>' + caseMemory(item) + '</details>' + (panels.pilot || '');
+    return pageHead(esc(item.fields.merchant || 'Refund recovery case'), esc(item.fields.product || 'Return or cancellation'), listLink() + (panels.tools || '')) +
+      caseLayout({ summary, timeline, evidence:evidence(item, panels.proof) + region('communications', communication),
+        verification:item.refundId ? panels.verification : '<p>Complete the case details to verify bank credits.</p>', next });
   }
 
   async function view(route, onCase) {
@@ -216,6 +221,9 @@ export function refundAssistantUI({ api, state, input, textarea, submit, link, b
     if (actionName === 'assistant-jump') {
       const target = document.getElementById(control.dataset.section);
       if (target) {
+        for (let parent = target.parentElement; parent; parent = parent.parentElement) {
+          if (parent.tagName === 'DETAILS') parent.open = true;
+        }
         target.setAttribute('tabindex','-1');
         target.focus();
         target.scrollIntoView({ block:'start' });
