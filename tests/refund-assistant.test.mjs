@@ -146,6 +146,10 @@ test('assistant guides drafts, checks ownership and verifies money before record
   assert.match((await ask('Has my refund arrived?')).answer,/Verified bank credits cover/);
   const finalDashboard = await alice('refund-assistant/dashboard');
   assert.equal(finalDashboard.verifiedCount,1);
+  assert.ok(finalDashboard.cases.some(entry => entry.href === root && entry.expected === 10000 &&
+    entry.received === 10000 && entry.pending === 0 && entry.recommendation));
+  assert.ok(finalDashboard.expected >= 10000);
+  assert.ok(finalDashboard.received >= 10000);
   assert.equal(finalDashboard.awaiting,10000);
   assert.ok(!finalDashboard.active.some(entry => entry.href === root));
   const resolved = await alice(root + '/progress', 'PATCH', { stage: 'resolved', confirm: true });

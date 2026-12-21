@@ -115,7 +115,7 @@ export function refundAssistantUI({ api, state, input, textarea, submit, link, b
   function detail(item, communication, panels = {}) {
     return pageHead(esc(item.fields.merchant || 'Refund recovery case'), esc(item.fields.product || 'Return or cancellation'), listLink() + (panels.tools || '')) +
       `<section class="panel padded roomy"><div class="section-head"><div><h2>Recovery status</h2>
-      <p>${esc(item.recommendation)}</p></div>${badge(item.refundId ? title(item.stage) : 'Draft')}</div>
+      <p>${esc(item.recommendation)}</p></div>${badge(item.needsReview ? 'Verification needs review' : item.refundId ? title(item.stage) : 'Draft')}</div>
       <dl class="fact-grid"><div><dt>Original payment</dt><dd>${moneyOrUnknown(asMinor(item.fields.original))}</dd></div>
         <div><dt>Expected refund</dt><dd>${moneyOrUnknown(asMinor(item.fields.expected))}</dd></div>
         <div><dt>Verified amount received</dt><dd>${moneyOrUnknown(item.received)}</dd></div>
@@ -142,7 +142,7 @@ export function refundAssistantUI({ api, state, input, textarea, submit, link, b
         const unassigned = await api('recovery/vault?unassigned=1');
         const cards = items => items.map(item => `<article class="panel padded roomy"><div class="section-head"><div>
           <h3>${esc(item.fields.merchant || 'Recovery draft')}</h3><p>${esc(item.fields.product || '')}</p></div>
-          ${badge(item.refundId ? title(item.stage) : 'Draft')}</div>
+          ${badge(item.needsReview ? 'Verification needs review' : item.refundId ? title(item.stage) : 'Draft')}</div>
           <p>${esc(item.recommendation)}</p>${item.remaining !== null ? `<p>Remaining unverified · ${money(item.remaining)}</p>` : ''}
           ${link(pathOf(item.id), 'Open case', 'button outline')}</article>`).join('');
         return pageHead('My Recovery Cases', 'Track returns, review evidence, and see what to do next.', start()) +

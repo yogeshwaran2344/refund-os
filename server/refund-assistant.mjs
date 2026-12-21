@@ -107,7 +107,7 @@ export function createRecoveryAssistant(deps) {
       && (!currentRefund || currentRefund.due === fields.due) ? fields.due : '';
     const item = refundRow && summary(supportedDue ? refundRow : {
       ...refundRow, details: JSON.stringify({ ...currentRefund, due: '' })
-    }, user, false, persist && Boolean(supportedDue || !currentRefund.due));
+    }, user, true, persist && Boolean(supportedDue || !currentRefund.due));
     const stage = record.stage;
     const invalidated = stage === 'verified' && (!item || item.bankReceived < item.expected || item.excess);
     let recommendation = byStage.get(stage)[2];
@@ -127,6 +127,12 @@ export function createRecoveryAssistant(deps) {
       textSuggestions: extractSuggestions(saved.notes || ''),
       timeline: [
         { type: 'case', description: 'Recovery intake started', created: record.created },
+          ...(currentRefund?.paid ? [{ type:'case', description:'Purchase date recorded', created:currentRefund.paid }] : []),
+          ...(currentRefund?.cancelled ? [{ type:'case', description:'Return or cancellation date recorded', created:currentRefund.cancelled }] : []),
+          ...(supportedDue ? [{ type:'case', description:'Expected refund date (merchant evidence)', created:supportedDue }] : []),
+          ...(item?.candidates || []).filter(credit => credit.counted).map(credit => ({ type:'case',
+            description:'Bank credit counted · INR ' + (credit.amount / 100).toLocaleString('en-IN'), created:credit.date })),
+          ...(item?.reminders || []).map(reminder => ({ type:'case', description:reminder.completed ? 'Follow-up reminder completed' : 'Follow-up reminder scheduled', created:reminder.date })),
         ...all('SELECT previous_stage AS previousStage,stage,note,created FROM assistant_events WHERE case_id=? ORDER BY id', record.id)
           .map(event => ({ ...event, type: 'stage' })),
         ...all('SELECT id,created,confirmed FROM assistant_communications WHERE case_id=? ORDER BY id', record.id)
@@ -335,9 +341,10 @@ export function createRecoveryAssistant(deps) {
       const closed = recovery?.stage === 'resolved' || item.stage === 'Closed';
       const href = recovery ? 'refund-assistant/' + recovery.id : 'case/' + row.id;
       const due = item.reminders.some(reminder => !reminder.completed && reminder.date <= today());
-      cases.push({ href, merchant:item.merchant, status:view?.needsReview ? 'Verification needs review' :
+        cases.push({ href, merchant:item.merchant, orderId:item.orderId || '', expected:item.expected,
+          received:item.bankReceived, recommendation:view?.recommendation || item.action, status:view?.needsReview ? 'Verification needs review' :
         status === 'Refund Verified' && !verified ? 'Noncash credit recorded' : status,
-        pending:item.pending, verified, closed, attention:!closed && !verified && (due || view?.needsReview ||
+          pending:Math.max(0,item.expected - item.bankReceived), verified, closed, attention:!closed && !verified && (due || view?.needsReview ||
           ['Partially Refunded','Discrepancy Detected','Follow-up Required','Dispute in Progress'].includes(status)) });
       const history = view ? view.timeline : all('SELECT description,created FROM activity WHERE refund_id=? ORDER BY id',row.id);
       for (const event of history.slice(-8)) {
@@ -350,7 +357,8 @@ export function createRecoveryAssistant(deps) {
       const item = details(row,user,false);
       const href = 'refund-assistant/' + row.id;
       const merchant = item.fields.merchant || 'Recovery draft';
-      cases.push({ href, merchant, status:'Draft', pending:null, closed:false, verified:false, attention:true });
+        cases.push({ href, merchant, orderId:item.fields.orderId || '', expected:null, received:null,
+          recommendation:item.recommendation, status:'Draft', pending:null, closed:false, verified:false, attention:true });
       updates.push({ href, merchant, created:row.updated, description:'Recovery draft updated' });
       for (const event of item.timeline.filter(entry => entry.type === 'case' && entry.description.startsWith('Merchant message')).slice(-8)) {
         updates.push({ href, merchant, created:event.created, description:event.description });

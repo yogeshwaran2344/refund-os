@@ -40,6 +40,7 @@ const dialog = document.querySelector('#dialog');
 const state = { list: [] };
 let routeVersion = 0;
 let timer;
+let pendingFocus = '';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const today = () => new Date().toISOString().slice(0, 10);
 const money = cents => '₹' + ((cents || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -70,8 +71,9 @@ function modal(title, content) {
   if (!dialog.open) dialog.showModal();
 }
 const nav = [
-  ['overview', 'Dashboard', 'grid'], ['refund-assistant/new', 'Start Recovery', 'plus'],
-  ['refund-assistant', 'My Recovery Cases', 'activity'], ['settings', 'Settings', 'settings']
+  ['overview', 'Overview', 'grid'], ['refund-assistant', 'My Refunds', 'receipt'],
+  ['verification', 'Verify a Refund', 'shield'], ['evidence-vault', 'Evidence Vault', 'report'],
+  ['recovery-assistant', 'Recovery Assistant', 'spark'], ['settings', 'Settings', 'settings']
 ];
 const userInitials = user => user.name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
 function shell(active, content) {
@@ -93,6 +95,21 @@ function shell(active, content) {
     </section></div>`;
 }
 const pageHead = (heading, description, actions = '') => `<div class="page-head"><div><h1>${heading}</h1><p>${description}</p></div><div class="page-actions">${actions}</div></div>`;
+async function workspaceTool(view) {
+  if (view === 'evidence-vault') {
+    const docs = await api('recovery/vault');
+    return pageHead('Evidence Vault', 'Private evidence saved in your workspace.') +
+      (docs.length ? section('Saved evidence', '', `<div class="vault-list">${docs.map(doc =>
+        `<div class="vault-row"><span><strong><a href="/api/documents/${esc(doc.id)}">${esc(doc.name)}</a></strong><small>${esc(doc.kind)} · ${esc(doc.merchant || 'Unassigned or draft')} · ${date(doc.created)}</small></span></div>`).join('')}</div>`) :
+        empty('No evidence yet', 'Open a refund case to upload evidence.', assistantUI.start()));
+  }
+  const { cases } = await api('refund-assistant/dashboard');
+  const verify = view === 'verification';
+  const title = verify ? 'Verify a Refund' : 'Recovery Assistant';
+  const rows = cases.map(item => `<a class="recovery-link" href="#${item.href}" data-tool-target="${verify ? 'verification' : 'case-actions'}"><span><strong>${esc(item.merchant)}</strong><small>${esc(verify ? item.status : item.recommendation)}</small></span><span>Open case</span></a>`).join('');
+  return pageHead(title, verify ? 'Open a case to compare recorded bank credits with its expected refund.' : 'Open a case to prepare a follow-up or complaint using its saved details.', assistantUI.start()) +
+    (cases.length ? section('Choose a refund case', '', rows) : empty('No refund cases yet', 'Start a recovery to use this tool.', assistantUI.start()));
+}
 function tone(status) {
   if (status === 'Refund Verified') return 'mint';
   if (status === 'Partially Refunded') return 'amber';
@@ -112,21 +129,18 @@ function table(items, compact = false) {
     <tbody>${items.map(item => `<tr><td><a class="merchant-cell" href="#case/${item.id}">${merchantIcon(item)}<span><strong>${esc(item.merchant)}</strong><small>${esc(item.category)}</small></span></a></td>
     <td class="amount-cell">${money(item.expected)}</td>${compact ? '' : `<td>${money(item.received)}</td>`}<td>${badge(item.status)}</td><td class="date-cell">${date(item.created)}</td><td><a href="#case/${item.id}" class="row-link" aria-label="View ${esc(item.merchant)}">${icon('chevron', 16)}</a></td></tr>`).join('')}</tbody></table></div>`;
 }
-function overview({ active, verifiedCount, awaiting, attention, updates }) {
-  const rows = items => '<ul class="dashboard-cases">' + items.map(item =>
-    '<li><a href="#' + item.href + '"><strong>' + esc(item.merchant) + '</strong></a> ' +
-    badge(item.status) + (item.pending === null ? '' : '<span>' + money(item.pending) + ' unverified</span>') + '</li>').join('') + '</ul>';
+function overview({ cases, active, expected, received, awaiting, attention, updates }) {
+  const amount = value => value == null ? 'Unknown' : money(value);
+  const rows = cases.length ? `<div class="table-scroll"><table class="case-summary-table"><thead><tr><th>Merchant / order</th><th>Expected</th><th>Verified bank credit</th><th>Unverified</th><th>Status</th><th>Next action</th></tr></thead><tbody>${cases.map(item =>
+    `<tr><td><a href="#${item.href}"><strong>${esc(item.merchant)}</strong></a><small>${esc(item.orderId || 'Order ID unknown')}</small></td><td>${amount(item.expected)}</td><td>${amount(item.received)}</td><td>${amount(item.pending)}</td><td>${badge(item.status)}</td><td>${esc(item.recommendation || 'Review case')}</td></tr>`).join('')}</tbody></table></div>` : empty('No refund cases yet', 'Start a recovery to track a return or cancellation.', assistantUI.start());
   const recent = updates.length ? '<ul class="dashboard-cases">' + updates.map(item =>
     '<li><a href="#' + item.href + '"><strong>' + esc(item.merchant) + '</strong></a><span>' + esc(item.description) +
     '</span><time datetime="' + esc(item.created) + '">' + date(item.created) + '</time></li>').join('') + '</ul>' :
     '<p>No case updates yet.</p>';
-  return pageHead('Dashboard', '', assistantUI.start()) +
-    '<div class="metric-grid dashboard-metrics"><section class="panel metric"><h2>Refunds verified</h2><strong>' + verifiedCount +
-    '</strong></section><section class="panel metric"><h2>Amount awaiting verification</h2><strong>' + money(awaiting) +
-    '</strong><small>Across open cases</small></section></div>' +
-    section('Active recovery cases', '', active.length ? rows(active.slice(0,8)) : '<p>No active recovery cases.</p>',
-      link('refund-assistant','View my recovery cases','button outline')) +
-    section('Cases requiring attention', '', attention.length ? rows(attention.slice(0,8)) : '<p>No cases need attention.</p>') +
+  const metrics = [['Active cases',active.length],['Expected refunds',money(expected)],['Verified bank credits',money(received)],['Awaiting verification',money(awaiting)],['Cases needing attention',attention.length]];
+  return pageHead('Overview', 'Your refund recovery workspace.', assistantUI.start()) +
+    `<div class="metric-grid dashboard-metrics">${metrics.map(([label,value]) => `<section class="panel metric"><h2>${label}</h2><strong>${value}</strong></section>`).join('')}</div>` +
+    section('Refund cases', 'Amounts are based on saved cases and counted bank credits.', rows, link('refund-assistant','My refunds','button outline')) +
     section('Recent case updates', '', recent);
 }
 
@@ -184,6 +198,7 @@ function reminderRows(reminders, controls = true, fixedId = 0) {
 }
 function credits(item) {
   return item.candidates.length ? item.candidates.map(credit => `<div class="credit-row"><div class="list-row"><span class="tile-icon ${credit.counted ? 'mint' : 'blue'}">${icon('card', 18)}</span><span><strong>${money(credit.amount)} · ${date(credit.date)}${credit.illustrative ? ' · Illustrative' : ''}</strong><small>${mask(credit.reference)} · ${esc(credit.reason)}</small></span><b>${credit.counted ? 'Counted' : 'Excluded'}</b></div>
+      <p class="form-note">Matched: ${esc(credit.matched?.join(', ') || 'No fields matched')}. ${credit.missing?.length ? 'Needs review: ' + esc(credit.missing.join(', ')) + '.' : ''}</p>
       <div class="row-actions">${credit.documentId ? `<a href="/api/documents/${credit.documentId}" class="text-link">Statement ${icon('download', 15)}</a>` : ''}
       ${credit.decision !== 'confirm' && !credit.counted ? button('Confirm', 'credit-decision', 'button outline', 'check', `data-id="${credit.id}" data-decision="confirm"`) : ''}
       ${credit.decision !== 'reject' ? button('Reject', 'credit-decision', 'button outline', '', `data-id="${credit.id}" data-decision="reject"`) : ''}
@@ -195,6 +210,12 @@ function section(title, copy, content, action = '') {
 }
 function casePanels(record, journey = null) {
   const { item } = record;
+    const evidenceTypes = [
+      ['Original payment proof', ['Payment receipt']], ['Return confirmation', ['Return proof','Cancellation confirmation','Pickup confirmation','Courier receipt']],
+      ['Merchant refund confirmation', ['Refund confirmation']], ['Bank statement', ['Bank statement']]
+    ];
+    const checklist = `<div class="analysis-content"><strong>Evidence available</strong><ul>${evidenceTypes.map(([label,kinds]) =>
+      `<li>${esc(label)} · ${item.documents.some(doc => kinds.includes(doc.kind)) ? 'Uploaded' : 'Not uploaded'}</li>`).join('')}</ul><p>File presence alone does not establish that a refund was received.</p></div>`;
   const complaints = item.complaints.length ? item.complaints.map(saved => `<div class="list-row"><span class="tile-icon mint">${icon('report', 17)}</span><span><strong>${esc(saved.type)}</strong><small>Updated ${date(saved.updated)}</small></span>
     ${button('Edit', 'edit-complaint', 'button outline', '', `data-id="${saved.id}"`)}<a class="icon-btn" aria-label="Download complaint PDF" href="/api/refunds/${item.id}/complaints/${saved.id}/pdf">${icon('download', 18)}</a></div>`).join('') : empty('No saved complaints', 'Generate an editable draft when you need to follow up.');
 
@@ -203,7 +224,8 @@ function casePanels(record, journey = null) {
   return {
     timing: recovery.timing(record, journey),
     proof: recovery.proof(record),
-    verification: section('Actual Refund Verification', 'Compare credits with the expected amount.', assessment + credits(item) +
+      verification: section('Actual Refund Verification', 'Compare credits with the expected amount.', assessment +
+        `<div class="analysis-content"><strong>Calculation</strong><p>Original payment ${money(item.original)} · Expected ${money(item.expected)} · Bank credits counted ${money(item.bankReceived)} · Remaining bank amount ${money(Math.max(0,item.expected - item.bankReceived))}</p></div>` + checklist + credits(item) +
       recovery.verification(record), button('Add credit', 'credit-dialog', 'button outline', 'plus')),
     escalation: section('Action Centre', 'Prepare a complaint, draft a follow-up, or manage reminders.',
       complaints + recovery.escalation(record) + reminderRows(item.reminders, true, item.id) +
@@ -223,7 +245,7 @@ function casePage(item, record) {
     panels.timing +
     section('Evidence Management', 'Review pickup, delivery, and financial evidence.', evidenceCards(item.documents) + panels.proof,
       button('Upload evidence', 'upload-dialog', 'button outline', 'upload')) +
-    panels.verification + panels.escalation +
+      `<div id="verification">${panels.verification}</div><div id="case-actions">${panels.escalation}</div>` +
     section('Case Closure and Recovery Report', 'Review the verified balance and keep a copy of your case history.',
       '<div class="recovery-body">' + badge(item.status) + '<ol>' + item.activity.slice().reverse()
         .map(event => '<li>' + date(event.created) + ' · ' + esc(event.description) + '</li>').join('') + '</ol>' +
@@ -286,6 +308,8 @@ async function render() {
       state.item = item;
       if (item.assistantId) { go('refund-assistant/' + item.assistantId); return; }
       content = casePage(item, record);
+    } else if (['verification','evidence-vault','recovery-assistant'].includes(view)) {
+      content = await workspaceTool(view);
     } else if (view === 'overview') {
       const dashboard = await api('refund-assistant/dashboard');
       if (version !== routeVersion) return;
@@ -302,6 +326,10 @@ async function render() {
     else { go('overview'); return; }
     if (version !== routeVersion) return;
     app.innerHTML = shell(match ? 'detail' : view === 'refund-assistant/new' ? view : view.startsWith('refund-assistant/') ? 'refund-assistant' : view, content);
+    if (pendingFocus) {
+      document.getElementById(pendingFocus)?.scrollIntoView({ block:'start' });
+      pendingFocus = '';
+    }
   } catch (error) {
     if (version !== routeVersion) return;
     app.innerHTML = shell('overview', empty('Unable to open this page', esc(error.message), link('overview', 'Return to dashboard', 'button primary')));
@@ -433,6 +461,8 @@ document.addEventListener('submit', async event => {
   finally { if (submitter) submitter.disabled = false; }
 });
 document.addEventListener('click', async event => {
+  const toolLink = event.target.closest('[data-tool-target]');
+  if (toolLink && !event.ctrlKey && !event.metaKey && !event.shiftKey) pendingFocus = toolLink.dataset.toolTarget;
   const control = event.target.closest('[data-action]');
   if (!control || control.disabled) return;
   const { action, id, decision } = control.dataset;

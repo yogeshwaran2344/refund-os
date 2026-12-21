@@ -10,8 +10,10 @@ export function createCaseMemory({ all, body, send, fail, assistant, communicati
     const snapshot = assistant.dashboard(user);
     const active = snapshot.cases.filter(item => !item.closed && !item.verified);
     const attention = active.filter(item => item.attention);
-    return { active, verifiedCount: snapshot.cases.filter(item => item.verified).length,
-      awaiting: active.reduce((sum,item) => sum + (item.pending ?? 0),0), attention,
+    const sum = (items, key) => items.reduce((total,item) => total + (item[key] ?? 0),0);
+    return { cases:snapshot.cases, active, verifiedCount: snapshot.cases.filter(item => item.verified).length,
+      expected:sum(snapshot.cases,'expected'), received:sum(snapshot.cases,'received'),
+      awaiting:sum(snapshot.cases,'pending'), attention,
       updates: snapshot.updates.slice(0,8) };
   }
 

@@ -83,5 +83,16 @@ export function extractSuggestions(text, method = 'Text') {
       confidence: method === 'OCR' ? 'Review OCR' : 'Label matched'
     };
   }
+  // Conservative suggestions for ordinary descriptions. Values remain subject to review.
+  const prose = {
+    merchant: /\b(?:bought|purchased|ordered)\b[^.!?\n]{0,70}?\bfrom\s+([A-Z][\w& .'-]{1,55}?)(?=\s+(?:on|for|and|but|which|that)\b|[,.!?\n]|$)/,
+    orderId: /\border\s+(?:number|id|no\.?)\s+(?:is\s+|#\s*)?([\w-]*\d[\w-]*)/i,
+    original: /\b(?:paid|payment of)\s+(?:₹|INR\s*|Rs\.?\s*)([\d,]+(?:\.\d{1,2})?)/i,
+    expected: /\b(?:expect(?:ed)?|promised)\s+(?:a\s+)?refund\s+(?:of\s+)?(?:₹|INR\s*|Rs\.?\s*)([\d,]+(?:\.\d{1,2})?)/i
+  };
+  for (const [key, pattern] of Object.entries(prose)) {
+    const match = !suggestions[key] && pattern.exec(text);
+    if (match) suggestions[key] = { value: match[1].trim().replaceAll(',', ''), confidence:'Text suggestion · review' };
+  }
   return suggestions;
 }

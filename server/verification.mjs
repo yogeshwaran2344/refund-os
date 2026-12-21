@@ -16,7 +16,12 @@ export function verify(refund, credits, documents, today = new Date().toISOStrin
     const timing = daysBetween(credit.date, start) >= 0 && daysBetween(credit.date, end) <= tolerance;
     const differentReference = Boolean(refund.reference && reference && !identity);
     const plausible = credit.date >= refund.paid && (identity || (timing && merchant && method));
-    const accepted = credit.date >= refund.paid && (credit.decision === 'confirm' || (credit.decision === 'auto' && identity && timing && method));
+    const accepted = credit.date >= refund.paid && credit.decision !== 'reject' &&
+      (credit.decision === 'confirm' || (credit.decision === 'auto' && identity && merchant && timing && method));
+    const matched = [identity ? 'Reference' : '', merchant ? 'Merchant' : '', method ? 'Payment method' : '',
+      timing ? 'Date window' : ''].filter(Boolean);
+    const missing = [!identity ? 'Matching reference' : '', !merchant ? 'Matching merchant' : '',
+      !method ? 'Matching payment method' : '', !timing ? 'Date within expected window' : ''].filter(Boolean);
     const reason = [
       identity ? 'Known reference' : '',
       merchant ? 'Merchant matches' : '',
@@ -26,7 +31,7 @@ export function verify(refund, credits, documents, today = new Date().toISOStrin
       credit.decision === 'confirm' ? 'Confirmed by you' : '',
       credit.decision === 'reject' ? 'Rejected by you' : ''
     ].filter(Boolean).join(' · ');
-    return { ...credit, accepted, plausible, differentReference, reason: reason || 'Insufficient identifying evidence' };
+    return { ...credit, accepted, plausible, differentReference, matched, missing, reason: reason || 'Insufficient identifying evidence' };
   });
   const accepted = candidates.filter(credit => credit.accepted);
   const sum = accepted.reduce((total, credit) => total + credit.amount, 0);
@@ -72,7 +77,7 @@ export function verify(refund, credits, documents, today = new Date().toISOStrin
   } else if (refund.due && refund.due < today && coversWindow) {
     status = 'Follow-up Required';
     title = 'No matching credit recorded';
-    explanation = 'The stated coverage includes the refund period. No recorded credit matched the case. Confirm that you reviewed the complete statement.';
+    explanation = 'The stated date range includes the refund period. No recorded credit matched the case. Statement completeness is unconfirmed; review the full statement.';
     action = 'Ask the merchant or payment provider to trace the refund.';
   } else if (refund.initiated) {
     status = 'Awaiting Bank Credit';

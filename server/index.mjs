@@ -245,7 +245,12 @@ function docsFor(id) { return all('SELECT * FROM documents WHERE refund_id=? ORD
 function summary(row, user, detail = false, persist = true) {
   const refund = parse(row.details);
   const docs = docsFor(row.id);
-  const credits = all('SELECT id, document_id, details FROM credits WHERE refund_id=? ORDER BY id', row.id).map(credit => ({ ...parse(credit.details), id: credit.id, documentId: credit.document_id }));
+    const credits = all('SELECT id, document_id, details FROM credits WHERE refund_id=? AND user_id=? ORDER BY id', row.id, user.id).map(credit => {
+      const value = parse(credit.details);
+      const supported = docs.some(doc => doc.id === credit.document_id && doc.kind === 'Bank statement' && doc.user_id === user.id);
+      return { ...value, decision: supported || (user.demo && value.illustrative) ? value.decision : 'reject',
+        id: credit.id, documentId: credit.document_id };
+    });
   const components = parse(get('SELECT details FROM recovery_details WHERE refund_id=?', row.id)?.details || '{}').components || [];
   const result = reconcileSplit(refund, verify(refund, credits, docs, today(), user.tolerance, components), docs, components);
   const verification = json(result);
@@ -281,6 +286,9 @@ function summary(row, user, detail = false, persist = true) {
     if (confirmations.length > 1) warnings.push('More than one refund confirmation is attached. Check whether the files refer to the same credit or document separate payments.');
     const dates = confirmations.map(doc => parse(doc.extracted).suggestions.initiated?.value).filter(Boolean);
     if (new Set([...dates, refund.initiated].filter(Boolean)).size > 1) warnings.push('Refund dates differ across the case and extracted evidence. Review the original documents.');
+      const promised = confirmations.map(doc => parse(doc.extracted).suggestions.expected?.value)
+        .filter(value => value != null && /^\d+(\.\d{1,2})?$/.test(String(value))).map(value => Math.round(Number(value) * 100));
+      if (promised.some(value => value !== refund.expected)) warnings.push('An extracted merchant refund amount differs from the expected amount. Check the original confirmation.');
     return { ...record, candidates, warnings, documents: docs.map(d => ({ ...d, extracted: parse(d.extracted) })),
       complaints: all('SELECT * FROM complaints WHERE refund_id=? ORDER BY id DESC', row.id),
       activity: all('SELECT * FROM activity WHERE refund_id=? ORDER BY id DESC', row.id) };
