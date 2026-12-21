@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: refundos-backend
+    runtime: node
+    plan: starter
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /
+    disk:
+      name: refundos-private-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: 24.21.0
+      - key: NODE_ENV
+        value: production
+      - key: REFUNDOS_HOST
+        value: 0.0.0.0
+      - key: REFUNDOS_DATA_DIR
+        value: /var/data
+      - key: REFUNDOS_ORIGIN
+        value: https://refund-os.vercel.app
+      - key: REFUNDOS_SECURE_COOKIE
+        value: '1'
