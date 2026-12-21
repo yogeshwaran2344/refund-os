@@ -1,0 +1,261 @@
+import { communicationUI } from '/communications.js';
+
+const fields = {
+  merchant: ['Merchant', 'text'], category: ['Refund category', 'choice'], product: ['Product or service', 'text'],
+  orderId: ['Order ID', 'text'], original: ['Original payment (₹)', 'amount'], expected: ['Expected refund (₹)', 'amount'],
+  paid: ['Purchase date', 'date'], cancelled: ['Return or cancellation date', 'date'], method: ['Payment method', 'choice'],
+  returnReference: ['Return reference', 'text'], reference: ['Refund reference', 'text'], due: ['Expected refund date', 'date']
+};
+const sourceNames = {
+  confirmed: 'Confirmed by you', user: 'User-provided', extracted: 'Extracted from evidence · review', estimated: 'Estimated', unknown: 'Unknown'
+};
+
+export function refundAssistantUI({ api, state, input, textarea, submit, link, button, pageHead, esc, money, date, badge, docForm, modal, go, refresh, render, toast, openCase, casePanels }) {
+  let stages = [];
+  const messages = communicationUI({ api, input, textarea, submit, button, esc, date, docForm, modal, title: key => title(key) });
+  const title = key => stages.find(stage => stage.key === key)?.label || key;
+  const option = (value, label, selected) => `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(label)}</option>`;
+  const pathOf = id => 'refund-assistant/' + id;
+  const action = (label, name, id) => button(label, name, 'button outline', '', 'data-id="' + id + '"');
+  const start = () => link('refund-assistant/new', 'Start Recovery', 'button primary', 'plus');
+  const listLink = () => link('refund-assistant', 'Back to recovery cases', 'button outline');
+  const moneyOrUnknown = value => value === null || value === '' || value === undefined ? 'Unknown' : money(value);
+  const asMinor = value => value ? Math.round(Number(value) * 100) : null;
+  function fieldControl(key, value = '') {
+    const [label, type] = fields[key];
+    const safeValue = value ?? '';
+    if (type === 'choice') {
+      const choices = key === 'method' ? state.methods : state.categories;
+      return `<label class="field"><span>${label}</span><select name="${key}">${option('', 'Unknown', !safeValue)}
+        ${choices.map(choice => option(choice, choice, choice === safeValue)).join('')}</select></label>`;
+    }
+    const attributes = type === 'amount' ? 'min=".01" max="999999999.99" step=".01"' : type === 'text' ? 'maxlength="150"' : '';
+    return input(key, label, safeValue, type === 'amount' ? 'number' : type, attributes);
+  }
+
+  function suggestions(item, key) {
+    const matches = item.documents.filter(doc => doc.suggestions[key]);
+    const current = item.fields[key];
+    const result = matches.map(doc => {
+      const value = doc.suggestions[key].value;
+      return `<li><strong>${esc(value)}</strong> · ${esc(doc.name)} ${button(item.refundId ? 'Use and confirm value' : 'Use extracted value', 'assistant-suggestion', 'button outline', '',
+        `data-id="${item.id}" data-doc="${esc(doc.id)}" data-key="${key}"`)}</li>`;
+    });
+    const text = item.textSuggestions[key]?.value;
+    if (text && String(current || '') !== String(text)) result.push(`<li><strong>${esc(text)}</strong> · Your description
+      ${button('Use this detail', 'assistant-suggestion', 'button outline', '', `data-id="${item.id}" data-key="${key}"`)}</li>`);
+    return result.length ? `<details><summary>Review available suggestions</summary><ul>${result.join('')}</ul></details>` : '';
+  }
+
+  function detailsForm(item) {
+    const gap = item.missing[0];
+    const nextQuestion = !item.refundId && gap ? `<section class="panel padded roomy">
+      <h2>Next question</h2><p>${esc(gap.question)}</p>
+      <form id="assistant-answer" data-id="${item.id}" data-key="${gap.key}">
+        ${fieldControl(gap.key, item.fields[gap.key])}
+        <div class="row-actions">${submit('Save answer')}${gap.optional ? action('I don’t have it', 'assistant-skip-order', item.id) : ''}</div>
+      </form></section>` : '';
+    return nextQuestion + `<section class="panel padded roomy" id="case-details">
+      <h2>Review case information</h2><p>Review any suggestions against the original evidence. You can leave an unknown field blank and return later.</p>
+      <form id="assistant-details" data-id="${item.id}">
+        <div class="field-grid">${Object.keys(fields).map(key => `<div>${fieldControl(key, item.fields[key])}
+          <small>${sourceNames[item.sources[key]?.type || 'unknown']}</small>${suggestions(item,key)}</div>`).join('')}</div>
+        ${textarea('notes', 'What did you return or cancel?', item.notes || '', 'maxlength="3000"')}
+        ${!item.refundId ? `<label><input name="estimate" type="checkbox"${item.sources.expected?.type === 'estimated' ? ' checked' : ''}> The expected amount is an estimate. I’ll verify it before activating the case.</label>` : ''}
+        <label class="field"><span>Evidence for expected refund date</span><select name="dueEvidence">
+          ${option('', 'No supporting evidence', !item.dueEvidence)}
+          ${item.documents.map(doc => option(doc.id, doc.name, item.dueEvidence === doc.id)).join('')}
+        </select></label>
+        <label><input type="checkbox" name="confirmDueEvidence"> I checked that this document supports the date entered.</label>
+        <label><input type="checkbox" name="reviewExtracted"> I checked the extracted values against the original evidence.</label>
+        ${!item.refundId ? '<label><input type="checkbox" name="confirm"> I confirm the return or cancellation has been requested.</label>' : ''}
+        <div class="form-actions">${submit(item.refundId ? 'Save details' : 'Save draft')}
+          ${!item.refundId ? '<button class="button primary" type="submit" name="activate" value="yes">Start verification</button>' : ''}
+        </div>
+      </form></section>`;
+  }
+
+  function progress(item) {
+    if (!item.refundId) return '';
+    const visited = new Set(item.timeline.filter(event => event.type === 'stage').map(event => event.stage));
+    return `<section class="panel padded roomy"><h2>Return milestones</h2>
+      <ol class="assistant-progress">${stages.map(stage => `<li${stage.key === item.stage ? ' aria-current="step"' : ''}>
+        <span>${esc(stage.label)}</span><small>${stage.key === item.stage ? 'Current' : visited.has(stage.key) ? 'Recorded' : 'Unrecorded'}</small></li>`).join('')}</ol>
+      <form id="assistant-progress" data-id="${item.id}">
+        <label class="field"><span>Update milestone</span><select name="stage">${stages.map(stage => option(stage.key, stage.label, stage.key === item.stage)).join('')}</select></label>
+        ${textarea('note', 'Progress note (optional)', '', 'maxlength="1000"')}
+        <label><input name="confirm" type="checkbox" required> I confirm this milestone happened.</label>
+        <div class="form-actions">${submit('Save progress')}</div>
+      </form></section>`;
+  }
+  function evidence(item, proof = '') {
+    return `<section class="panel padded roomy" id="evidence"><h2>Evidence Management</h2>
+      <p>Upload receipts, invoices, confirmations, screenshots or plain-text email files. Remove unnecessary financial details first.</p>
+      ${action('Upload evidence', 'assistant-upload', item.id)}${proof}
+      ${item.documents.length ? `<ul>${item.documents.map(doc => `<li><a href="/api/documents/${doc.id}">${esc(doc.name)}</a>
+        · ${esc(doc.kind)}${doc.stage ? ' · ' + esc(title(doc.stage)) : ''}</li>`).join('')}</ul>` : '<p>No evidence attached yet.</p>'}
+    </section>`;
+  }
+  function history(item) {
+    if (!item.timeline.length) return '';
+    return `<section class="panel padded roomy" id="case-history">${item.refundId ? '<h2>Case Closure and Recovery Report</h2><p>Review the recorded milestones and verified balance before closing.</p><div class="row-actions"><a class="button outline" href="/api/refunds/' + item.refundId + '/evidence-report">Download case recovery report</a>' + (item.stage !== 'resolved' ? action('Resolve case', 'assistant-close', item.id) : '') + '</div>' : '<h2>Case timeline</h2>'}<ol class="assistant-timeline">
+      ${item.timeline.map(event => `<li><time datetime="${esc(event.created)}">${date(event.created.slice(0,10))}</time> ·
+        ${event.type === 'stage' ? esc(title(event.stage)) + (event.note ? ' · ' + esc(event.note) : '') :
+          event.type === 'evidence' ? '<a href="/api/documents/' + event.documentId + '">' + esc(event.name) + '</a>' +
+            (event.stage ? ' · ' + esc(title(event.stage)) : '') : esc(event.description)}</li>`).join('')}</ol></section>`;
+  }
+  function caseMemory(item) {
+    return '<section class="panel padded roomy"><h2>Ask about this case</h2>' +
+      '<p>Ask about your balance, evidence, latest merchant update, or what to do next. Answers use your saved case records.</p>' +
+      '<form id="assistant-question" data-id="' + item.id + '">' +
+      input('question','Your question','','text','required maxlength="350" placeholder="Has my refund arrived?"') +
+      '<div class="form-actions">' + submit('Ask RefundOS') + '</div></form><div data-answer aria-live="polite"></div></section>';
+  }
+  const region = (id, content) => '<div id="' + id + '" tabindex="-1">' + content + '</div>';
+  function detail(item, communication, panels = {}) {
+    return pageHead(esc(item.fields.merchant || 'Refund recovery case'), esc(item.fields.product || 'Return or cancellation'), listLink() + (panels.tools || '')) +
+      `<section class="panel padded roomy"><div class="section-head"><div><h2>Recovery status</h2>
+      <p>${esc(item.recommendation)}</p></div>${badge(item.refundId ? title(item.stage) : 'Draft')}</div>
+      <dl class="fact-grid"><div><dt>Original payment</dt><dd>${moneyOrUnknown(asMinor(item.fields.original))}</dd></div>
+        <div><dt>Expected refund</dt><dd>${moneyOrUnknown(asMinor(item.fields.expected))}</dd></div>
+        <div><dt>Verified amount received</dt><dd>${moneyOrUnknown(item.received)}</dd></div>
+        <div><dt>Remaining unverified</dt><dd>${moneyOrUnknown(item.remaining)}</dd></div>
+        <div><dt>Expected refund date</dt><dd>${item.expectedDate ? date(item.expectedDate) : 'Unknown · evidence required'}</dd></div></dl>
+      ${item.needsReview ? '<p role="status">The recorded verification milestone needs review.</p>' : ''}
+      ${item.verification ? `<p>${esc(item.verification.explanation)}</p>` : ''}
+      </section>` + caseMemory(item) + (!item.refundId ? evidence(item) + detailsForm(item) + region('communications', communication) :
+      region('journey', panels.timing + progress(item)) + evidence(item, panels.proof) + region('communications', communication) +
+      region('verification', panels.verification) + region('case-actions', panels.escalation) + detailsForm(item)) + history(item) + (panels.pilot || '');
+  }
+
+  async function view(route, onCase) {
+    if (route === 'refund-assistant/new') return pageHead('Start Recovery', 'Tell us what you returned or cancelled, or enter the details manually.', listLink()) +
+      `<section class="panel padded roomy"><form id="assistant-create">
+        ${textarea('notes', 'What happened? (optional)', '', 'maxlength="3000" placeholder="I returned my order after it arrived damaged…"' )}
+        <p>You can upload evidence and review any extracted values before starting verification. RefundOS helps you track the outcome. The merchant or payment provider decides whether to issue the refund.</p>
+        <div class="form-actions">${submit('Continue')}</div>
+      </form></section>`;
+    if (!stages.length || route === 'refund-assistant') {
+      const result = await api('refund-assistant');
+      stages = result.stages;
+      if (route === 'refund-assistant') {
+        const unassigned = await api('recovery/vault?unassigned=1');
+        const cards = items => items.map(item => `<article class="panel padded roomy"><div class="section-head"><div>
+          <h3>${esc(item.fields.merchant || 'Recovery draft')}</h3><p>${esc(item.fields.product || '')}</p></div>
+          ${badge(item.refundId ? title(item.stage) : 'Draft')}</div>
+          <p>${esc(item.recommendation)}</p>${item.remaining !== null ? `<p>Remaining unverified · ${money(item.remaining)}</p>` : ''}
+          ${link(pathOf(item.id), 'Open case', 'button outline')}</article>`).join('');
+        return pageHead('My Recovery Cases', 'Track returns, review evidence, and see what to do next.', start()) +
+          [['Active recovery cases', result.cases.filter(item => item.refundId && item.stage !== 'resolved')],
+            ['Drafts', result.cases.filter(item => !item.refundId)],
+            ['Resolved cases', result.cases.filter(item => item.refundId && item.stage === 'resolved')]]
+            .map(([label, items]) => items.length || label === 'Active recovery cases'
+              ? '<section><h2>' + label + '</h2>' + (items.length ? '<div class="assistant-cards">' + cards(items) + '</div>' : '<p>No active recovery cases yet.</p>') + '</section>' : '')
+            .join('') + (result.existing.length ? '<section><h2>Existing refunds</h2>' + result.existing.map(item =>
+              '<a class="recovery-link" href="#case/' + item.id + '"><strong>' + esc(item.merchant) + '</strong><span>Open case</span></a>').join('') + '</section>' : '') + (unassigned.length ? '<section class="panel padded roomy"><h2>Unassigned evidence</h2><ul>' +
+              unassigned.map(doc => '<li><a href="/api/documents/' + doc.id + '">' + esc(doc.name) + '</a> · ' + esc(doc.kind) + '</li>').join('') + '</ul></section>' : '');
+      }
+    }
+    const [item, communication] = await Promise.all([api(route), messages.view(Number(route.split('/')[1]))]);
+    if (!item.refundId) return detail(item, communication);
+    const record = await openCase(item.refundId);
+    onCase(record.item);
+    return detail(item, communication, casePanels(record, item));
+  }
+
+  async function handleForm(form, values, submitter) {
+    const id = Number(form.dataset.id);
+    if (form.id === 'assistant-question') {
+      const result = await api(pathOf(id) + '/questions','POST',{ question:values.question });
+      const output = form.parentElement.querySelector('[data-answer]');
+      output.innerHTML = '<p>' + esc(result.answer) + '</p>' + (result.sources.length ?
+        '<ul>' + result.sources.map(reference => '<li>' + button(esc(reference.label), 'assistant-jump','button outline','',
+          'data-section="' + esc(reference.section) + '"') + '</li>').join('') + '</ul>' : '');
+      return;
+    }
+    if (form.id.startsWith('assistant-communication')) {
+      await messages.submitForm(form, { ...values, apply: submitter?.name === 'apply' });
+      toast(form.id.startsWith('assistant-communication-review-') ? 'Review saved' : 'Communication analyzed');
+      await render();
+      return;
+    }
+    if (form.id === 'assistant-create') {
+      const item = await api('refund-assistant', 'POST', { notes: values.notes });
+      go(pathOf(item.id));
+      return;
+    }
+    if (form.id === 'assistant-progress') {
+      await api(pathOf(id) + '/progress', 'PATCH', { stage: values.stage, note: values.note, confirm: values.confirm === 'on' });
+      toast('Progress saved');
+    } else if (form.id === 'assistant-answer') {
+      const key = form.dataset.key;
+      if (!values[key]) throw Error('Enter an answer before continuing.');
+      await api(pathOf(id), 'PATCH', { fields: { [key]: values[key] }, sources: { [key]: { type: 'user' } } });
+      toast('Answer saved');
+    } else {
+      const item = await api(pathOf(id));
+      const prior = item.sources;
+      const sources = {};
+      const incoming = Object.fromEntries(Object.keys(fields).map(key => [key, values[key] || '']));
+      for (const key of Object.keys(fields)) {
+        if (key === 'expected' && values.estimate) sources[key] = { type: 'estimated' };
+        else if (String(item.fields[key] || '') !== incoming[key] || (key === 'expected' && prior.expected?.type === 'estimated' && !values.estimate)) sources[key] = { type: 'user' };
+        else if (prior[key]?.type === 'extracted' && values.reviewExtracted) sources[key] = { type: 'confirmed' };
+      }
+      await api(pathOf(id), 'PATCH', { fields: incoming, sources, notes: values.notes,
+        dueEvidence: values.dueEvidence, confirmDueEvidence: values.confirmDueEvidence === 'on',
+        activate: submitter?.name === 'activate', confirm: values.confirm === 'on' });
+      toast('Recovery details saved');
+    }
+    await refresh();
+    await render();
+  }
+
+  async function handleAction(actionName, control) {
+    const id = Number(control.dataset.id);
+    if (actionName === 'assistant-jump') {
+      const target = document.getElementById(control.dataset.section);
+      if (target) {
+        target.setAttribute('tabindex','-1');
+        target.focus();
+        target.scrollIntoView({ block:'start' });
+      }
+      return;
+    }
+    if (actionName === 'assistant-adopt') {
+      if (!window.confirm('Confirm the return or cancellation was requested for this refund.')) return;
+      const result = await api('refund-assistant/adopt', 'POST', { refundId: id, confirm: true });
+      go(pathOf(result.id));
+      return;
+    }
+    if (actionName === 'assistant-close') {
+      if (!window.confirm('Resolve this case? Any outstanding amount will remain in the recovery report.')) return;
+      await api(pathOf(id) + '/progress', 'PATCH', { stage:'resolved', confirm:true });
+      await refresh();
+      await render();
+      return;
+    }
+    if (actionName === 'assistant-communication-upload') { messages.upload(id); return; }
+    const item = await api(pathOf(id));
+    if (actionName === 'assistant-upload') {
+      const milestone = `<label class="field"><span>Evidence milestone</span><select name="assistantStage">
+        ${option('', 'General evidence', !item.refundId)}${stages.map(stage => option(stage.key, stage.label, Boolean(item.refundId && stage.key === item.stage))).join('')}</select></label>`;
+      modal('Upload recovery evidence', docForm()
+        .replace('data-refund=""', 'data-refund="" data-assistant="' + id + '"')
+        .replace('accept=".pdf,.png,.jpg,.jpeg"', 'accept=".pdf,.png,.jpg,.jpeg,.eml"')
+        .replace('PDF, JPG or PNG (up to 5 MB)', 'PDF, JPG or PNG up to 5 MB, or plain-text EML up to 128 KB')
+        .replace('<div class="field-grid">', milestone + '<div class="field-grid">'));
+      return;
+    }
+    if (actionName === 'assistant-skip-order') await api(pathOf(id), 'PATCH', { skipOrderId: true });
+    else if (actionName === 'assistant-suggestion') {
+      const { key, doc } = control.dataset;
+      const entry = doc ? item.documents.find(entry => entry.id === doc)?.suggestions[key] : item.textSuggestions[key];
+      if (!entry) throw Error('This suggestion is no longer available.');
+      await api(pathOf(id), 'PATCH', { fields: { [key]: entry.value },
+        sources: { [key]: doc ? { type: item.refundId ? 'confirmed' : 'extracted', documentId: doc } : { type: 'user' } } });
+    }
+    await render();
+  }
+  return { view, handleForm, handleAction, start };
+}
