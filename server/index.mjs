@@ -774,7 +774,10 @@ const staticFiles = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 't
   '/privacy': ['privacy.html', 'text/html'], '/terms': ['terms.html', 'text/html'], '/communications.js': ['communications.js', 'text/javascript'], '/refund-assistant.js': ['refund-assistant.js', 'text/javascript'], '/pilot.js': ['pilot.js', 'text/javascript'], '/recovery.js': ['recovery.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] };
 Object.assign(staticFiles, {
   '/case-layout.js': ['case-layout.js', 'text/javascript'],
-  '/workspace-theme.css': ['workspace-theme.css', 'text/css']
+  '/dashboard.js': ['dashboard.js', 'text/javascript'],
+  '/landing.js': ['landing.js', 'text/javascript'],
+  '/workspace-theme.css': ['workspace-theme.css', 'text/css'],
+  '/workspace-polish.css': ['workspace-polish.css', 'text/css']
 });
 export const server = createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');

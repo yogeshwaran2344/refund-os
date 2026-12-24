@@ -2,6 +2,8 @@ import { refundAssistantUI } from '/refund-assistant.js';
 import { pilotViews } from '/pilot.js';
 import { recoveryUI } from './recovery.js';
 import { caseLayout } from './case-layout.js';
+import { dashboardView } from './dashboard.js';
+import { landingView } from './landing.js';
 
 const icons = {
   logo: '<path d="M7 11a6 6 0 0 1 10-3l2 2m0-5v5h-5m3 3a6 6 0 0 1-10 3l-2-2m0 5v-5h5"/><path d="m11 12 1 1 2-2"/>',
@@ -142,26 +144,8 @@ function table(items, compact = false) {
     <tbody>${items.map(item => `<tr><td><a class="merchant-cell" href="#case/${item.id}">${merchantIcon(item)}<span><strong>${esc(item.merchant)}</strong><small>${esc(item.category)}</small></span></a></td>
     <td class="amount-cell">${money(item.expected)}</td>${compact ? '' : `<td>${money(item.received)}</td>`}<td>${badge(item.status)}</td><td class="date-cell">${date(item.created)}</td><td><a href="#case/${item.id}" class="row-link" aria-label="View ${esc(item.merchant)}">${icon('chevron', 16)}</a></td></tr>`).join('')}</tbody></table></div>`;
 }
-function overview({ cases, active, expected, received, awaiting, attention, updates }) {
-  const amount = value => value == null ? 'Unknown' : money(value);
-  const metrics = [['Active cases',active.length,'receipt','indigo'],['Expected refunds',money(expected),'wallet','indigo'],['Verified bank credits',money(received),'check','mint'],
-    ['Awaiting verification',money(awaiting),'clock','amber'],['Needs attention',attention.length,'alert','rose']];
-  const rows = cases.map((item,index) => `<tr data-case-row data-index="${index}" data-attention="${Boolean(item.attention)}" data-verified="${Boolean(item.verified)}" data-amount="${Number(item.pending) || 0}">
-    <td><a class="merchant-cell" href="#${esc(item.href)}"><span class="merchant-monogram">${esc((item.merchant || '?').slice(0,1).toUpperCase())}</span><span><strong>${esc(item.merchant)}</strong><small>${esc(item.orderId || 'Order ID unknown')}</small></span></a></td>
-    <td data-label="Expected">${amount(item.expected)}</td><td data-label="Verified">${amount(item.received)}</td><td data-label="Unverified">${amount(item.pending)}</td>
-    <td data-label="Status">${badge(item.status)}</td><td class="next-cell" data-label="Next action">${esc(item.recommendation || 'Review case')}</td></tr>`).join('');
-  const recent = updates.length ? `<ol class="activity-feed">${updates.slice(0,5).map(item => `<li><span class="activity-dot">${icon('activity',16)}</span><div><a href="#${esc(item.href)}"><strong>${esc(item.merchant)}</strong></a><p>${esc(item.description)}</p></div><time datetime="${esc(item.created)}">${date(item.created)}</time></li>`).join('')}</ol>` : '<p class="body-copy">Your case updates will appear here.</p>';
-  return `<div class="overview-view"><section class="overview-hero"><div class="hero-content"><div class="eyebrow"><span class="live-dot"></span> REFUND WORKSPACE</div>
-    <h1>Your refunds, at a glance.</h1><p>Track your recovery cases and see which credits are verified.</p><div class="hero-actions">${assistantUI.start()}<span>${active.length} active ${active.length === 1 ? 'case' : 'cases'}</span></div></div>
-      </section>
-    <div class="overview-metrics">${metrics.map(([label,value,glyph,color]) => `<section class="panel overview-metric"><span class="metric-symbol ${color}">${icon(glyph,20)}</span><div><h2>${label}</h2><strong>${value}</strong></div></section>`).join('')}</div>
-    <section class="panel overview-cases" data-case-browser><div class="panel-heading"><div><div class="eyebrow muted-eyebrow">CASE WORKSPACE</div><h2>Refund cases <span class="count-pill">${cases.length}</span></h2></div>${link('refund-assistant','All cases','button outline')}</div>
-    <div class="case-toolbar"><div class="filter-tabs" aria-label="Filter cases">${[['all','All'],['attention','Needs attention'],['verified','Verified']].map(([key,label],i) => `<button type="button" data-overview-filter="${key}" aria-pressed="${i === 0}">${label}</button>`).join('')}</div>
-    <label class="case-search">${icon('search',17)}<span class="sr-only">Search cases</span><input type="search" data-case-search placeholder="Search merchant or order"></label>
-    <label class="case-sort"><span class="sr-only">Sort cases</span><select data-case-sort><option value="recent">Recent</option><option value="amount">Unverified amount</option><option value="merchant">Merchant A–Z</option></select></label></div>
-    ${cases.length ? `<div class="table-scroll"><table class="case-summary-table"><thead><tr><th>Merchant / order</th><th>Expected</th><th>Verified</th><th>Unverified</th><th>Status</th><th>Next action</th></tr></thead><tbody data-case-list>${rows}</tbody></table></div>` : empty('No refund cases yet','Start a recovery to track a return or cancellation.',assistantUI.start())}
-    <p class="filter-empty" data-filter-empty hidden>No cases match your filters.</p><div class="case-result-count" data-result-count aria-live="polite">${cases.length} cases</div></section>
-    <section class="panel recent-panel"><div class="panel-heading"><div><div class="eyebrow muted-eyebrow">ACTIVITY</div><h2>Recent updates</h2></div></div>${recent}</section></div>`;
+function overview(snapshot) {
+  return dashboardView(snapshot, { esc, money, date, icon, badge, link, start:assistantUI.start, empty });
 }
 
 const input = (name, label, value = '', type = 'text', attrs = '') => `<label class="field"><span>${label}</span><input type="${type}" name="${name}" value="${esc(value)}" ${attrs}></label>`;
@@ -292,19 +276,7 @@ function settings() {
     <p>${link('evidence-vault','Review saved evidence','text-link')}</p><p class="body-copy">${state.user.demo ? 'This workspace includes illustrative refund cases. Create a personal account for your own records.' : 'Your documents are available only while signed into this account.'}</p><div class="row-actions">${state.user.demo ? link('register', 'Create personal account', 'button primary') : ''}${button('Sign out', 'logout', 'button outline', 'logout')}${button('Delete account', 'delete-account', 'button outline')}</div>
     ${state.user.demo ? '' : input('delete-account-password', 'Password for account deletion', '', 'password', 'autocomplete="current-password"')}</section>`;
 }
-function welcome() {
-  return `<div class="welcome"><header class="welcome-nav">${brand('welcome')}<nav>${link('login', 'Sign in', 'button outline')}${link('register', 'Create account', 'button primary')}</nav></header>
-    <p class="welcome-legal"><a href="/privacy">Privacy and security</a> · <a href="/terms">Terms</a></p><section class="welcome-hero"><div><div class="hero-kicker">${icon('shield', 16)} REFUND INTELLIGENCE</div><h1>Make sure your money actually comes back.</h1><p>Track refunds, match them to bank credits, and prepare a follow-up with your evidence in one place.</p><div class="row-actions">${link('register', 'Get started', 'button primary', 'arrow')}${button('Explore fictional demo', 'demo', 'button outline')}</div></div>
-      <div class="welcome-example panel padded roomy"><div class="eyebrow muted-eyebrow">HOW IT WORKS</div><h2>From promise to bank credit</h2>
-        <ol class="welcome-steps"><li><strong>Record the return</strong><span>Add purchase and merchant confirmation details.</span></li>
-        <li><strong>Check the credit</strong><span>Compare the expected refund with your statement.</span></li>
-        <li><strong>Follow up</strong><span>Review any unverified balance and prepare a message.</span></li></ol></div></section>
-    <section class="welcome-sections"><h2>From payment to verified refund</h2><div class="metric-grid">${[
-      ['receipt', 'Track a refund', 'Record your original payment, expected refund, and the merchant’s confirmation.'],
-      ['shield', 'Verify the credit', 'Compare statement credits with the refund reference, date, and payment method.'],
-      ['report', 'Follow up with evidence', 'Set a reminder or generate a complaint with case details and the amount due.']
-    ].map(([glyph, label, copy]) => `<article class="panel padded roomy"><span class="tile-icon mint">${icon(glyph)}</span><h3>${label}</h3><p class="body-copy">${copy}</p></article>`).join('')}</div><section class="panel padded roomy"><h3>Private evidence</h3><p class="body-copy">Uploaded documents are stored in your workspace for refund verification. Use receipts and statements with PINs, CVVs, or other unnecessary sensitive details removed.</p></section></section></div>`;
-}
+function welcome() { return landingView({ brand, link, button, icon }); }
 const pilotUi = pilotViews({ api, esc, input, submit, button, modal });
 
 function auth(view) {
@@ -570,7 +542,15 @@ document.addEventListener('click', async event => {
   const { action, id, decision } = control.dataset;
   control.disabled = true;
   try {
-    if (action === 'case-section') {
+    if (action === 'welcome-scroll') {
+      document.getElementById('landing-how')?.scrollIntoView({ block:'start' });
+    } else if (action === 'dashboard-review') {
+      const browser = document.getElementById('dashboard-cases');
+      const filter = browser?.querySelector('[data-overview-filter="' + (browser.querySelector('[data-attention="true"]') ? 'attention' : 'all') + '"]');
+      filter?.click();
+      browser?.scrollIntoView({ block:'start' });
+      filter?.focus({ preventScroll:true });
+    } else if (action === 'case-section') {
       const target = document.getElementById(control.dataset.target);
       target?.focus({ preventScroll:true });
       target?.scrollIntoView({ behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block:'start' });

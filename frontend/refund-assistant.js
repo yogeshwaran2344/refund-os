@@ -151,7 +151,8 @@ export function refundAssistantUI({ api, state, input, textarea, submit, link, b
 
   async function view(route, onCase) {
     if (route === 'refund-assistant/new') return pageHead('Start Recovery', 'Tell us what you returned or cancelled, or enter the details manually.', listLink()) +
-      `<section class="panel padded roomy intake-panel"><div class="eyebrow muted-eyebrow">NEW RECOVERY</div><h2>How would you like to start?</h2>
+      `<ol class="intake-progress" aria-label="Recovery steps"><li aria-current="step"><span>1</span> Start</li><li><span>2</span> Review details</li><li><span>3</span> Verify credits</li></ol>
+      <section class="panel padded roomy intake-panel"><div class="eyebrow muted-eyebrow">NEW RECOVERY</div><h2>How would you like to start?</h2>
       <p>Choose a starting point. You can review details and upload evidence in the next step.</p><form id="assistant-create">
         <div class="intake-choices"><label class="intake-choice"><input type="radio" name="intakeMode" value="describe" checked><span><strong>Describe what happened</strong><small>Write a short description to help fill in your case.</small></span></label>
         <label class="intake-choice"><input type="radio" name="intakeMode" value="manual"><span><strong>Enter details manually</strong><small>Start with a blank case and answer the guided questions.</small></span></label></div>
