@@ -114,7 +114,10 @@ test('owner-only communication history supports files, duplicate protection, con
     await other('documents/' + uploaded.id,'GET',undefined,404);
     const uploadedEntry = (await owner(messages)).entries.find(entry => entry.documentId === uploaded.id);
     assert.equal(uploadedEntry.source,fixture[0]);
-    if (fixture[0] === 'pdf') assert.equal(uploadedEntry.fields.expected,'90');
+    if (fixture[0] === 'pdf') {
+      assert.equal(uploadedEntry.fields.merchantRefund,'90');
+      assert.equal(uploadedEntry.fields.expected,undefined);
+    }
     if (fixture[0] === 'email') assert.ok(uploadedEntry.statuses.includes('return-requested'));
   }
   await owner('documents','POST',file('whatsapp','duplicate.png',png),409);

@@ -27,6 +27,9 @@ test('duplicates, excess, mismatched references and uncertain merchants require 
   const uncertain = check([credit(1,500000,{ merchant:'Other Store' })]);
   assert.equal(uncertain.received,0);
   assert.ok(uncertain.candidates[0].missing.includes('Matching merchant'));
+  const inconsistent = check([credit(1,500000,{ evidenceMismatch:true })]);
+  assert.equal(inconsistent.received,0);
+  assert.match(inconsistent.candidates[0].reason,/differ from extracted statement labels/);
 });
 
 test('merchant initiation and incomplete statements never establish bank receipt', () => {
@@ -44,4 +47,16 @@ test('invalid files are rejected and plain-language suggestions stay reviewable'
   assert.equal(fields.original.value,'5000');
   assert.equal(fields.expected.value,'3500');
   assert.match(fields.expected.confidence,/review/i);
+});
+
+test('merchant promises and bank labels remain separate and ambiguous credits are not suggested', () => {
+  const fields = extractSuggestions('Expected refund amount: INR 5000\nRefund amount: INR 3000\nExpected refund date: 2025-04-10\nRefund initiation date: 2025-04-04\nCredit amount: INR 3000\nCredit date: 2025-04-06\nBank reference: BANK1234');
+  assert.equal(fields.expected.value,'5000');
+  assert.equal(fields.merchantRefund.value,'3000');
+  assert.equal(fields.initiated.value,'2025-04-04');
+  assert.equal(fields.due.value,'2025-04-10');
+  assert.equal(fields.creditAmount.value,'3000');
+  assert.equal(fields.bankReference.value,'BANK1234');
+  assert.equal(extractSuggestions('Credit amount: 100\nCredit amount: 200').creditAmount,undefined);
+  assert.equal(extractSuggestions('Expected refund date: 2025-04-10').initiated,undefined);
 });

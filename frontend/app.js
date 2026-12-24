@@ -48,7 +48,7 @@ const money = cents => '₹' + ((cents || 0) / 100).toLocaleString('en-IN', { ma
 const date = value => value ? new Date(value.length === 10 ? value + 'T00:00:00Z' : value).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—';
 const mask = value => value ? '•••• ' + esc(value.slice(-4)) : '—';
 const options = (values, value) => values.map(name => `<option${name === value ? ' selected' : ''} value="${esc(name)}">${esc(name)}</option>`).join('');
-const page = () => location.hash.slice(1) || 'overview';
+const page = () => location.hash.slice(1) || (state.user ? 'overview' : 'welcome');
 const go = view => { if (page() === view && location.hash) render(); else location.hash = view; };
 const link = (view, label, type = 'button', glyph = '') => `<a class="${type}" href="#${view}">${glyph ? icon(glyph, 17) : ''}${label}</a>`;
 const button = (label, action, type = 'button', glyph = '', attrs = '') => `<button type="button" class="${type}" data-action="${action}" ${attrs}>${glyph ? icon(glyph, 17) : ''}${label}</button>`;
@@ -72,9 +72,8 @@ function modal(title, content) {
   if (!dialog.open) dialog.showModal();
 }
 const nav = [
-  ['overview', 'Overview', 'grid'], ['refund-assistant', 'My Refunds', 'receipt'],
-  ['verification', 'Verify a Refund', 'shield'], ['evidence-vault', 'Evidence Vault', 'report'],
-  ['recovery-assistant', 'Recovery Assistant', 'spark'], ['settings', 'Settings', 'settings']
+  ['overview', 'Dashboard', 'grid'], ['refund-assistant', 'My Recovery Cases', 'receipt'],
+  ['refund-assistant/new', 'Start Recovery', 'plus'], ['settings', 'Settings', 'settings']
 ];
 const userInitials = user => user.name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
 function shell(active, content) {
@@ -125,7 +124,13 @@ function tone(status) {
   if (status === 'Closed') return 'muted';
   return 'blue';
 }
-const badge = status => `<span class="status ${tone(status)}"><i></i>${esc(status)}</span>`;
+const statusName = status => ({
+  'Refund Verified':'Verified', 'Partially Refunded':'Partially Verified', 'Awaiting Bank Credit':'Awaiting Bank Credit',
+  'Submitted':'Verification Incomplete', 'Documents Required':'Verification Incomplete',
+  'Discrepancy Detected':'Needs Attention', 'Follow-up Required':'Needs Attention',
+  'Dispute in Progress':'Needs Attention', 'Closed':'Resolved'
+})[status] || status;
+const badge = status => `<span class="status ${tone(status)}"><i></i>${esc(statusName(status))}</span>`;
 function merchantIcon(item, index = item.id || 0) {
   const glyph = item.category.includes('booking') ? 'plane' : item.category.includes('Subscription') ? 'card' : item.category.includes('Order') ? 'box' : 'shop';
   const colors = ['violet', 'sky', 'peach', 'indigo', 'mint'];
@@ -139,8 +144,7 @@ function table(items, compact = false) {
 }
 function overview({ cases, active, expected, received, awaiting, attention, updates }) {
   const amount = value => value == null ? 'Unknown' : money(value);
-  const percent = expected > 0 ? Math.min(100, Math.max(0, Math.round(received / expected * 100))) : 0;
-  const metrics = [['Expected refunds',money(expected),'wallet','indigo'],['Verified bank credits',money(received),'check','mint'],
+  const metrics = [['Active cases',active.length,'receipt','indigo'],['Expected refunds',money(expected),'wallet','indigo'],['Verified bank credits',money(received),'check','mint'],
     ['Awaiting verification',money(awaiting),'clock','amber'],['Needs attention',attention.length,'alert','rose']];
   const rows = cases.map((item,index) => `<tr data-case-row data-index="${index}" data-attention="${Boolean(item.attention)}" data-verified="${Boolean(item.verified)}" data-amount="${Number(item.pending) || 0}">
     <td><a class="merchant-cell" href="#${esc(item.href)}"><span class="merchant-monogram">${esc((item.merchant || '?').slice(0,1).toUpperCase())}</span><span><strong>${esc(item.merchant)}</strong><small>${esc(item.orderId || 'Order ID unknown')}</small></span></a></td>
@@ -149,8 +153,7 @@ function overview({ cases, active, expected, received, awaiting, attention, upda
   const recent = updates.length ? `<ol class="activity-feed">${updates.slice(0,5).map(item => `<li><span class="activity-dot">${icon('activity',16)}</span><div><a href="#${esc(item.href)}"><strong>${esc(item.merchant)}</strong></a><p>${esc(item.description)}</p></div><time datetime="${esc(item.created)}">${date(item.created)}</time></li>`).join('')}</ol>` : '<p class="body-copy">Your case updates will appear here.</p>';
   return `<div class="overview-view"><section class="overview-hero"><div class="hero-content"><div class="eyebrow"><span class="live-dot"></span> REFUND WORKSPACE</div>
     <h1>Your refunds, at a glance.</h1><p>Track your recovery cases and see which credits are verified.</p><div class="hero-actions">${assistantUI.start()}<span>${active.length} active ${active.length === 1 ? 'case' : 'cases'}</span></div></div>
-      <div class="hero-visual"><svg class="hero-orbits" viewBox="0 0 260 190" aria-hidden="true" focusable="false"><defs><linearGradient id="orbit-color" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#65f4d3"/><stop offset="1" stop-color="#ff9ddd"/></linearGradient></defs><ellipse cx="130" cy="95" rx="121" ry="51" transform="rotate(-24 130 95)"/><ellipse cx="130" cy="95" rx="109" ry="70" transform="rotate(28 130 95)"/><circle cx="29" cy="120" r="4"/><circle cx="218" cy="41" r="5"/><circle cx="215" cy="142" r="3"/></svg>
-      <div class="recovery-ring" role="img" aria-label="${percent}% of expected refunds counted as bank credits"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="ring-track" cx="60" cy="60" r="49"/><circle class="ring-value" cx="60" cy="60" r="49" stroke-dasharray="${percent * 3.079} 307.9"/></svg><div><strong>${percent}%</strong><small>Verified</small></div></div></div></section>
+      </section>
     <div class="overview-metrics">${metrics.map(([label,value,glyph,color]) => `<section class="panel overview-metric"><span class="metric-symbol ${color}">${icon(glyph,20)}</span><div><h2>${label}</h2><strong>${value}</strong></div></section>`).join('')}</div>
     <section class="panel overview-cases" data-case-browser><div class="panel-heading"><div><div class="eyebrow muted-eyebrow">CASE WORKSPACE</div><h2>Refund cases <span class="count-pill">${cases.length}</span></h2></div>${link('refund-assistant','All cases','button outline')}</div>
     <div class="case-toolbar"><div class="filter-tabs" aria-label="Filter cases">${[['all','All'],['attention','Needs attention'],['verified','Verified']].map(([key,label],i) => `<button type="button" data-overview-filter="${key}" aria-pressed="${i === 0}">${label}</button>`).join('')}</div>
@@ -174,6 +177,7 @@ function caseFields(item = {}) {
     ${select('method', 'Payment method *', state.methods, item.method)}
     ${input('original', 'Original amount (₹) *', amountValue('original'), 'number', 'required min=".01" step=".01"')}
     ${input('expected', 'Expected refund (₹) *', amountValue('expected'), 'number', 'required min=".01" step=".01"')}
+    ${input('merchantRefund', 'Merchant-reported refund (₹, optional)', amountValue('merchantRefund'), 'number', 'min=".01" step=".01"')}
     ${input('paid', 'Payment date *', item.paid, 'date', 'required ' + maximum)}
     ${input('cancelled', 'Return or cancellation date', item.cancelled, 'date', maximum)}
     ${input('transaction', 'Original transaction ID', item.transaction, 'text', 'maxlength="100"')}
@@ -284,15 +288,17 @@ function settings() {
     <label>Document retention <select name="retentionDays"><option value="0" ${state.user.retentionDays === 0 ? 'selected' : ''}>Until I delete them</option><option value="30" ${state.user.retentionDays === 30 ? 'selected' : ''}>30 days</option><option value="90" ${state.user.retentionDays === 90 ? 'selected' : ''}>90 days</option><option value="365" ${state.user.retentionDays === 365 ? 'selected' : ''}>365 days</option></select></label>
     <p class="form-note">Retention starts at upload and applies to existing evidence. Expiration also removes linked credits.</p>
     <p class="form-note">Credits dated outside this window can be reviewed manually from the case.</p><div class="form-actions">${submit('Save settings')}</div></form></section>
-    <section class="panel padded roomy settings-panel"><h2>Workspace access</h2><p><a href="/privacy">Privacy and security</a> · <a href="/terms">Terms</a></p><p class="body-copy">${state.user.demo ? 'This workspace includes illustrative refund cases. Create a personal account for your own records.' : 'Your documents are available only while signed into this account.'}</p><div class="row-actions">${state.user.demo ? link('register', 'Create personal account', 'button primary') : ''}${button('Sign out', 'logout', 'button outline', 'logout')}${button('Delete account', 'delete-account', 'button outline')}</div>
+    <section class="panel padded roomy settings-panel"><h2>Workspace access</h2><p><a href="/privacy">Privacy and security</a> · <a href="/terms">Terms</a></p>
+    <p>${link('evidence-vault','Review saved evidence','text-link')}</p><p class="body-copy">${state.user.demo ? 'This workspace includes illustrative refund cases. Create a personal account for your own records.' : 'Your documents are available only while signed into this account.'}</p><div class="row-actions">${state.user.demo ? link('register', 'Create personal account', 'button primary') : ''}${button('Sign out', 'logout', 'button outline', 'logout')}${button('Delete account', 'delete-account', 'button outline')}</div>
     ${state.user.demo ? '' : input('delete-account-password', 'Password for account deletion', '', 'password', 'autocomplete="current-password"')}</section>`;
 }
 function welcome() {
   return `<div class="welcome"><header class="welcome-nav">${brand('welcome')}<nav>${link('login', 'Sign in', 'button outline')}${link('register', 'Create account', 'button primary')}</nav></header>
-    <p><a href="/privacy">Privacy and security</a> · <a href="/terms">Terms</a></p><section class="welcome-hero"><div><div class="hero-kicker">${icon('shield', 16)} REFUND INTELLIGENCE</div><h1>Make sure your money actually comes back.</h1><p>Track refunds, match them to bank credits, and follow up on missing money with the evidence in one place.</p><div class="row-actions">${link('register', 'Get started', 'button primary', 'arrow')}${button('Explore demo', 'demo', 'button outline')}</div></div>
-      <div class="welcome-example panel padded roomy"><div class="section-head"><div><div class="eyebrow muted-eyebrow">REFUND SNAPSHOT</div><h2>Refund verification</h2><p>Illustrative example</p></div>${badge('Partially Refunded')}</div>
-        <div class="example-progress"><div><span>Credit found</span><strong>70%</strong></div><div class="credit-progress" role="img" aria-label="70 percent of the expected refund found"><span style="width:70%"></span></div></div>
-        <dl class="fact-grid"><div><dt>Expected</dt><dd>₹5,000</dd></div><div><dt>Bank credit found</dt><dd>₹3,500</dd></div><div><dt>Still pending</dt><dd>₹1,500</dd></div></dl><p class="body-copy">A bank credit covers part of the refund. Ask the merchant about the remaining ₹1,500.</p></div></section>
+    <p class="welcome-legal"><a href="/privacy">Privacy and security</a> · <a href="/terms">Terms</a></p><section class="welcome-hero"><div><div class="hero-kicker">${icon('shield', 16)} REFUND INTELLIGENCE</div><h1>Make sure your money actually comes back.</h1><p>Track refunds, match them to bank credits, and prepare a follow-up with your evidence in one place.</p><div class="row-actions">${link('register', 'Get started', 'button primary', 'arrow')}${button('Explore fictional demo', 'demo', 'button outline')}</div></div>
+      <div class="welcome-example panel padded roomy"><div class="eyebrow muted-eyebrow">HOW IT WORKS</div><h2>From promise to bank credit</h2>
+        <ol class="welcome-steps"><li><strong>Record the return</strong><span>Add purchase and merchant confirmation details.</span></li>
+        <li><strong>Check the credit</strong><span>Compare the expected refund with your statement.</span></li>
+        <li><strong>Follow up</strong><span>Review any unverified balance and prepare a message.</span></li></ol></div></section>
     <section class="welcome-sections"><h2>From payment to verified refund</h2><div class="metric-grid">${[
       ['receipt', 'Track a refund', 'Record your original payment, expected refund, and the merchant’s confirmation.'],
       ['shield', 'Verify the credit', 'Compare statement credits with the refund reference, date, and payment method.'],
@@ -333,7 +339,9 @@ async function render() {
       state.item = item;
       if (item.assistantId) { go('refund-assistant/' + item.assistantId); return; }
       content = casePage(item, record);
-    } else if (['verification','evidence-vault','recovery-assistant'].includes(view)) {
+    } else if (['verification','recovery-assistant'].includes(view)) {
+      go('refund-assistant'); return;
+    } else if (view === 'evidence-vault') {
       content = await workspaceTool(view);
     } else if (view === 'overview') {
       const dashboard = await api('refund-assistant/dashboard');
@@ -387,7 +395,8 @@ function creditDialog() {
     ${input('merchant', 'Merchant as shown on statement', '', 'text', 'maxlength="100"')}
     ${select('method', 'Payment method', state.methods, item.method)}
     ${input('reference', 'Bank credit reference *', '', 'text', 'required maxlength="100"')}
-    </div><p class="form-note">Enter a credit shown on the selected statement. Use its bank transaction reference to prevent reuse across cases.</p><div class="form-actions">${submit('Check credit', 'check')}</div></form>`);
+      </div><p class="form-note">Enter a credit shown on the selected statement. Suggestions require your review before saving.</p>
+      <div class="form-actions">${button('Fill from statement', 'fill-credit', 'button outline')}${submit('Check credit', 'check')}</div></form>`);
 }
 function complaintDialog(saved) {
   modal(saved ? 'Edit complaint draft' : 'Generate a complaint', `<form id="complaint-form" data-id="${saved?.id || ''}">${select('type', 'Recipient', state.formats, saved?.type)}
@@ -624,6 +633,15 @@ document.addEventListener('click', async event => {
       await refreshPage();
       toast('Evidence removed');
     } else if (action === 'credit-dialog') creditDialog();
+    else if (action === 'fill-credit') {
+      const form = document.querySelector('#credit-form');
+      const doc = state.item.documents.find(entry => entry.id === form.elements.documentId.value);
+      const suggestions = doc?.extracted?.suggestions || {};
+      const keys = { amount:'creditAmount', date:'creditDate', reference:'bankReference' };
+      if (!Object.values(keys).some(key => suggestions[key])) throw Error('No single labeled credit was extracted. Enter the statement details manually.');
+      for (const [field,key] of Object.entries(keys)) if (suggestions[key]) form.elements[field].value = suggestions[key].value;
+      toast('Review the suggested credit against the statement before saving.');
+    }
     else if (action === 'credit-decision') {
       await api(caseApi('credits/' + id), 'PATCH', { decision });
       await refreshPage();
@@ -676,7 +694,6 @@ const recovery = recoveryUI({ api, date, today, money, esc, icon, input, select,
 window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
 try {
   Object.assign(state, await api('session'));
-  if (!state.user && !location.hash) state.user = (await api('demo', 'POST', {})).user;
   await refresh();
   await render();
 } catch (error) {

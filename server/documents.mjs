@@ -66,12 +66,12 @@ export function extractSuggestions(text, method = 'Text') {
     transaction: /(?:original |payment )?transaction\s*(?:id|reference)\s*[:#-]\s*([\w-]+)/i,
     orderId: /order\s*(?:id|number|no\.?)\s*[:#-]\s*([\w-]+)/i,
     reference: /(?:refund reference|refund id|arn|rrn)\s*[:#-]\s*([\w-]+)/i,
-    bankReference: /(?:bank reference|credit reference|utr)\s*[:#-]\s*([\w-]+)/i,
     original: /(?:original amount|original payment amount|payment amount|total paid)\s*[:#-]\s*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)/i,
-    expected: /(?:expected refund amount|refund amount|amount refunded)\s*[:#-]\s*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)/i,
+    expected: /(?:expected refund amount|expected refund|expected credit)\s*[:#-]\s*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)/i,
+    merchantRefund: /(?:^|\n)\s*(?:merchant refund amount|refund amount|amount refunded)\s*[:#-]\s*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)/i,
     paid: /(?:purchase date|payment date|transaction date)\s*[:#-]\s*(\d{4}-\d{2}-\d{2})/i,
     cancelled: /(?:cancellation (?:date|confirmed)|cancell?ed on|return (?:request date|requested on|date))\s*[:#-]?\s*(\d{4}-\d{2}-\d{2})/i,
-    initiated: /(?:refund date|initiation date)\s*[:#-]\s*(\d{4}-\d{2}-\d{2})/i,
+    initiated: /(?:^|\n)\s*(?:refund initiation date|initiation date|refund initiated on)\s*[:#-]?\s*(\d{4}-\d{2}-\d{2})/i,
     method: /payment method\s*[:#-]\s*(UPI|Credit card|Debit card|Bank transfer|Wallet|Other)/i
   };
   for (const [key, pattern] of Object.entries(patterns)) {
@@ -79,9 +79,20 @@ export function extractSuggestions(text, method = 'Text') {
     if (match) suggestions[key] = {
       value: key === 'method'
         ? ['UPI','Credit card','Debit card','Bank transfer','Wallet','Other'].find(value => value.toLowerCase() === match[1].toLowerCase())
-        : ['original', 'expected'].includes(key) ? match[1].replaceAll(',', '') : match[1].trim().slice(0, 100),
+        : ['original', 'expected', 'merchantRefund'].includes(key) ? match[1].replaceAll(',', '') : match[1].trim().slice(0, 100),
       confidence: method === 'OCR' ? 'Review OCR' : 'Label matched'
     };
+  }
+  // Suggest a bank entry only when the document contains one explicit label.
+  // Multiple entries require the user to select and enter the relevant credit.
+  const bankLabels = {
+    creditAmount: /(?:^|\n)\s*(?:bank credit amount|credit amount)\s*[:#-]\s*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)/gi,
+    creditDate: /(?:^|\n)\s*(?:bank credit date|credit date)\s*[:#-]\s*(\d{4}-\d{2}-\d{2})/gi,
+    bankReference: /(?:^|\n)\s*(?:bank reference|credit reference|utr)\s*[:#-]\s*([\w-]+)/gi
+  };
+  for (const [key, pattern] of Object.entries(bankLabels)) {
+    const matches = [...text.matchAll(pattern)];
+    if (matches.length === 1) suggestions[key] = { value: matches[0][1].replaceAll(',', ''), confidence:'Label matched · review' };
   }
   // Conservative suggestions for ordinary descriptions. Values remain subject to review.
   const prose = {

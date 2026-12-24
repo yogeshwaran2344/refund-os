@@ -33,7 +33,7 @@ export function analyzeCommunication(text, suppliedDate = '') {
   const original = safeText(text).trim();
   const suggestions = extractSuggestions(original);
   const fields = {};
-  for (const key of ['merchant','orderId','transaction','reference','original','expected','due']) {
+  for (const key of ['merchant','orderId','transaction','reference','original','expected','merchantRefund','due','initiated']) {
     if (suggestions[key]?.value) fields[key] = suggestions[key].value;
   }
   const refundAmount = /\brefund (?:amount of |of )?(?:INR|Rs\.?|₹)\s*([\d,]+(?:\.\d{1,2})?)/i.exec(original);
@@ -108,7 +108,7 @@ export function createCommunications({ db, all, get, run, fail, body, send, date
     for (const entry of entries) {
       const compares = Object.entries(entry.fields).map(([key,value]) => {
         const current = key === 'due' ? item.expectedDate : item.fields[key] ?? '';
-        const same = ['original','expected'].includes(key) ? Number(current) === Number(value) : String(current).toLowerCase() === value.toLowerCase();
+        const same = ['original','expected','merchantRefund'].includes(key) ? Number(current) === Number(value) : String(current).toLowerCase() === value.toLowerCase();
         return { key, value, current, change: !current ? 'new' : same ? 'matches' : 'different' };
       });
       const stage = entry.statuses.length === 1 ? proposed[entry.statuses[0]] : null;

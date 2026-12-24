@@ -4,8 +4,10 @@ import { caseLayout } from './case-layout.js';
 const fields = {
   merchant: ['Merchant', 'text'], category: ['Refund category', 'choice'], product: ['Product or service', 'text'],
   orderId: ['Order ID', 'text'], original: ['Original payment (₹)', 'amount'], expected: ['Expected refund (₹)', 'amount'],
+  merchantRefund: ['Merchant-reported refund (₹, optional)', 'amount'],
   paid: ['Purchase date', 'date'], cancelled: ['Return or cancellation date', 'date'], method: ['Payment method', 'choice'],
-  returnReference: ['Return reference', 'text'], reference: ['Refund reference', 'text'], due: ['Expected refund date', 'date']
+  initiated: ['Refund initiation date (optional)', 'date'], returnReference: ['Return reference', 'text'],
+  reference: ['Refund reference', 'text'], due: ['Expected refund date', 'date']
 };
 const sourceNames = {
   confirmed: 'Confirmed by you', user: 'User-provided', extracted: 'Extracted from evidence · review', estimated: 'Estimated', unknown: 'Unknown'
@@ -59,8 +61,10 @@ export function refundAssistantUI({ api, state, input, textarea, submit, link, b
     return nextQuestion + `<div id="case-details">
       <h3>Review case information</h3><p>Review any suggestions against the original evidence. You can leave an unknown field blank and return later.</p>
       <form id="assistant-details" data-id="${item.id}">
+        ${item.documents.some(doc => Object.keys(doc.suggestions).some(key => key in fields)) ? action('Fill empty fields from evidence', 'assistant-fill', item.id) : ''}
         <div class="field-grid">${Object.keys(fields).map(key => `<div>${fieldControl(key, item.fields[key])}
-          <small>${sourceNames[item.sources[key]?.type || 'unknown']}</small>${suggestions(item,key)}</div>`).join('')}</div>
+          <small>${sourceNames[item.sources[key]?.type || 'unknown']}${item.sources[key]?.documentId
+            ? ' · ' + esc(item.documents.find(doc => doc.id === item.sources[key].documentId)?.name || 'Evidence removed') : ''}</small>${suggestions(item,key)}</div>`).join('')}</div>
         ${textarea('notes', 'What did you return or cancel?', item.notes || '', 'maxlength="3000"')}
         ${!item.refundId ? `<label><input name="estimate" type="checkbox"${item.sources.expected?.type === 'estimated' ? ' checked' : ''}> The expected amount is an estimate. I’ll verify it before activating the case.</label>` : ''}
         <label class="field"><span>Evidence for expected refund date</span><select name="dueEvidence">
@@ -102,32 +106,44 @@ export function refundAssistantUI({ api, state, input, textarea, submit, link, b
     return `<div id="case-history"><ol class="assistant-timeline">
       ${item.timeline.map(event => `<li><time datetime="${esc(event.created)}">${date(event.created.slice(0,10))}</time> ·
         ${event.type === 'stage' ? esc(title(event.stage)) + (event.note ? ' · ' + esc(event.note) : '') :
-          event.type === 'evidence' ? '<a href="/api/documents/' + event.documentId + '">' + esc(event.name) + '</a>' +
-            (event.stage ? ' · ' + esc(title(event.stage)) : '') : esc(event.description)}</li>`).join('')}</ol></div>`;
+            event.type === 'evidence' ? '<a href="/api/documents/' + event.documentId + '">' + esc(event.name) + '</a>' +
+              (event.stage ? ' · ' + esc(title(event.stage)) : '') : esc(event.description)}
+          ${event.amount != null ? '<strong class="timeline-amount"> · ' + money(event.amount) + '</strong>' : ''}
+          ${event.source ? '<small class="timeline-source">Source: ' + esc(event.source) + '</small>' : ''}</li>`).join('')}</ol></div>`;
   }
   function caseMemory(item) {
     return '<div><h3>Ask about this case</h3>' +
       '<p>Ask about your balance, evidence, latest merchant update, or what to do next. Answers use your saved case records.</p>' +
+      '<div class="question-shortcuts">' + ['How much have I received?', 'How much is unverified?', 'When was the refund initiated?',
+        'What evidence have I uploaded?', 'What is the latest update?', 'What should I do next?'].map(question =>
+        button(esc(question), 'assistant-question-preset', 'button outline', '', 'data-question="' + esc(question) + '"')).join('') + '</div>' +
       '<form id="assistant-question" data-id="' + item.id + '">' +
       input('question','Your question','','text','required maxlength="350" placeholder="Has my refund arrived?"') +
       '<div class="form-actions">' + submit('Ask RefundOS') + '</div></form><div data-answer aria-live="polite"></div></div>';
   }
   const region = (id, content) => '<div id="' + id + '" tabindex="-1">' + content + '</div>';
   function detail(item, communication, panels = {}) {
-    const summary = `<div class="section-head"><p>${esc(item.recommendation)}</p>${badge(item.needsReview ? 'Verification needs review' : item.refundId ? title(item.stage) : 'Draft')}</div>
+    const verificationStatus = item.needsReview ? 'Needs Attention' :
+      item.verification?.status === 'Refund Verified' && item.bankReceived < asMinor(item.fields.expected)
+        ? 'Verification Incomplete' : item.verification?.status || 'Draft';
+    const summary = `<div class="section-head"><p>${esc(item.recommendation)}</p>${badge(verificationStatus)}</div>
       <dl class="fact-grid"><div><dt>Original payment</dt><dd>${moneyOrUnknown(asMinor(item.fields.original))}</dd></div>
         <div><dt>Expected refund</dt><dd>${moneyOrUnknown(asMinor(item.fields.expected))}</dd></div>
-        <div><dt>Verified amount received</dt><dd>${moneyOrUnknown(item.received)}</dd></div>
+          <div><dt>Merchant-reported refund</dt><dd>${moneyOrUnknown(asMinor(item.fields.merchantRefund))}</dd></div>
+          <div><dt>Verified amount received</dt><dd>${moneyOrUnknown(item.received)}</dd></div>
         <div><dt>Remaining unverified</dt><dd>${moneyOrUnknown(item.remaining)}</dd></div>
         <div><dt>Expected refund date</dt><dd>${item.expectedDate ? date(item.expectedDate) : 'Unknown · evidence required'}</dd></div></dl>
-      ${item.needsReview ? '<p role="status">The recorded verification milestone needs review.</p>' : ''}
+        ${item.verification ? '<p class="status-reason"><strong>Why this status?</strong> ' + esc(item.verification.explanation) +
+          (verificationStatus === 'Verification Incomplete' && item.bankReceived < asMinor(item.fields.expected)
+            ? ' Noncash credits do not establish bank receipt.' : '') + '</p>' : ''}
+        ${item.needsReview ? '<p role="status">The recorded verification milestone needs review.</p>' : ''}
       ${item.refundId ? '<details><summary>Edit case details</summary>' + detailsForm(item) + '</details>' : ''}`;
     const timeline = history(item) + (item.refundId ? '<details><summary>Update milestones</summary>' + progress(item) + '</details>' +
       '<details><summary>Timing and policy</summary>' + (panels.timing || '') + '</details>' : '');
     const next = (item.refundId ? (panels.escalation || '') +
       '<div class="row-actions"><a class="button outline" href="/api/refunds/' + item.refundId + '/evidence-report">Download case report</a>' +
       (item.stage !== 'resolved' ? action('Resolve case', 'assistant-close', item.id) : '') + '</div>' : detailsForm(item)) +
-      '<details><summary>Ask about this case</summary>' + caseMemory(item) + '</details>' + (panels.pilot || '');
+        '<section class="case-memory">' + caseMemory(item) + '</section>' + (panels.pilot || '');
     return pageHead(esc(item.fields.merchant || 'Refund recovery case'), esc(item.fields.product || 'Return or cancellation'), listLink() + (panels.tools || '')) +
       caseLayout({ summary, timeline, evidence:evidence(item, panels.proof) + region('communications', communication),
         verification:item.refundId ? panels.verification : '<p>Complete the case details to verify bank credits.</p>', next });
@@ -155,10 +171,10 @@ export function refundAssistantUI({ api, state, input, textarea, submit, link, b
             <div class="section-head"><span class="merchant-monogram">${esc((item.merchant || '?').slice(0,1).toUpperCase())}</span>${badge(item.status)}</div>
             <h3>${esc(item.merchant)}</h3><p>${esc(item.orderId || 'Order ID unknown')}</p>
             <div class="library-amount"><span>Unverified</span><strong>${item.pending == null ? 'Unknown' : money(item.pending)}</strong></div>
-            ${item.expected != null ? `<div class="credit-progress" role="img" aria-label="${percent}% verified"><span style="width:${percent}%"></span></div><small>${percent}% counted as bank credit</small>` : ''}
+            ${item.expected != null ? `<progress class="credit-progress" max="100" value="${percent}" aria-label="Expected refund counted as bank credit"></progress><small>${percent}% counted as bank credit</small>` : ''}
             <p class="library-action">${esc(item.recommendation || 'Review case')}</p><a class="button outline" href="#${esc(item.href)}">Open case →</a></article>`;
         }).join('');
-        return pageHead('My Refunds', 'Browse your cases, balances and next steps.', start()) + `<div data-case-browser>
+        return pageHead('My Recovery Cases', 'Browse your cases, balances and next steps.', start()) + `<div data-case-browser>
           <div class="case-toolbar library-toolbar"><div class="filter-tabs" aria-label="Filter cases">${[['all','All'],['attention','Needs attention'],['verified','Verified']].map(([key,label],i) => `<button type="button" data-overview-filter="${key}" aria-pressed="${i === 0}">${label}</button>`).join('')}</div>
           <label class="case-search"><span class="sr-only">Search cases</span><input type="search" data-case-search placeholder="Search merchant or order"></label>
           <label class="case-sort"><span class="sr-only">Sort cases</span><select data-case-sort><option value="recent">Recent</option><option value="amount">Unverified amount</option><option value="merchant">Merchant A–Z</option></select></label></div>
@@ -208,7 +224,10 @@ export function refundAssistantUI({ api, state, input, textarea, submit, link, b
       const sources = {};
       const incoming = Object.fromEntries(Object.keys(fields).map(key => [key, values[key] || '']));
       for (const key of Object.keys(fields)) {
-        if (key === 'expected' && values.estimate) sources[key] = { type: 'estimated' };
+        const suggestion = JSON.parse(form.dataset.suggestions || '{}')[key];
+        if (suggestion && incoming[key] === String(suggestion.value) && suggestion.documentId) {
+          sources[key] = { type: values.reviewExtracted ? 'confirmed' : 'extracted', documentId: suggestion.documentId };
+        } else if (key === 'expected' && values.estimate) sources[key] = { type: 'estimated' };
         else if (String(item.fields[key] || '') !== incoming[key] || (key === 'expected' && prior.expected?.type === 'estimated' && !values.estimate)) sources[key] = { type: 'user' };
         else if (prior[key]?.type === 'extracted' && values.reviewExtracted) sources[key] = { type: 'confirmed' };
       }
@@ -223,6 +242,12 @@ export function refundAssistantUI({ api, state, input, textarea, submit, link, b
 
   async function handleAction(actionName, control) {
     const id = Number(control.dataset.id);
+    if (actionName === 'assistant-question-preset') {
+      const form = document.getElementById('assistant-question');
+      form.elements.question.value = control.dataset.question;
+      form.requestSubmit();
+      return;
+    }
     if (actionName === 'assistant-jump') {
       const target = document.getElementById(control.dataset.section);
       if (target) {
@@ -250,6 +275,38 @@ export function refundAssistantUI({ api, state, input, textarea, submit, link, b
     }
     if (actionName === 'assistant-communication-upload') { messages.upload(id); return; }
     const item = await api(pathOf(id));
+    if (actionName === 'assistant-fill' || actionName === 'assistant-suggestion') {
+      const form = document.getElementById('assistant-details');
+      if (!form) throw Error('Open the case details form first.');
+      const saved = JSON.parse(form.dataset.suggestions || '{}');
+      let filled = 0;
+      const setSuggestion = (key, value, documentId) => {
+        const input = form.elements.namedItem(key);
+        if (!input || !Object.hasOwn(fields, key)) return;
+        input.value = value;
+        saved[key] = { value, documentId };
+        filled++;
+        const hint = input.closest('div')?.querySelector('small');
+        if (hint) hint.textContent = documentId ? 'Extracted from evidence · review before saving' : 'Suggested from your description';
+      };
+      if (actionName === 'assistant-fill') {
+        for (const key of Object.keys(fields)) {
+          const input = form.elements.namedItem(key);
+          const matches = item.documents.filter(doc => doc.suggestions[key]);
+          const distinct = new Set(matches.map(doc => String(doc.suggestions[key].value)));
+          if (input && !input.value && distinct.size === 1) setSuggestion(key, matches[0].suggestions[key].value, matches[0].id);
+        }
+      } else {
+        const { key, doc } = control.dataset;
+        const entry = doc ? item.documents.find(entry => entry.id === doc)?.suggestions[key] : item.textSuggestions[key];
+        if (!entry) throw Error('This suggestion is no longer available.');
+        setSuggestion(key, entry.value, doc || '');
+      }
+      form.dataset.suggestions = JSON.stringify(saved);
+      form.elements.reviewExtracted.checked = false;
+      toast(filled ? 'Suggestions filled. Review the values before saving.' : 'No unambiguous suggestions for empty fields. Review the evidence individually.');
+      return;
+    }
     if (actionName === 'assistant-upload') {
       const milestone = `<label class="field"><span>Evidence milestone</span><select name="assistantStage">
         ${option('', 'General evidence', !item.refundId)}${stages.map(stage => option(stage.key, stage.label, Boolean(item.refundId && stage.key === item.stage))).join('')}</select></label>`;
@@ -261,13 +318,6 @@ export function refundAssistantUI({ api, state, input, textarea, submit, link, b
       return;
     }
     if (actionName === 'assistant-skip-order') await api(pathOf(id), 'PATCH', { skipOrderId: true });
-    else if (actionName === 'assistant-suggestion') {
-      const { key, doc } = control.dataset;
-      const entry = doc ? item.documents.find(entry => entry.id === doc)?.suggestions[key] : item.textSuggestions[key];
-      if (!entry) throw Error('This suggestion is no longer available.');
-      await api(pathOf(id), 'PATCH', { fields: { [key]: entry.value },
-        sources: { [key]: doc ? { type: item.refundId ? 'confirmed' : 'extracted', documentId: doc } : { type: 'user' } } });
-    }
     await render();
   }
   return { view, handleForm, handleAction, start };

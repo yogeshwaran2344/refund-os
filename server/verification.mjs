@@ -17,7 +17,7 @@ export function verify(refund, credits, documents, today = new Date().toISOStrin
     const differentReference = Boolean(refund.reference && reference && !identity);
     const plausible = credit.date >= refund.paid && (identity || (timing && merchant && method));
     const accepted = credit.date >= refund.paid && credit.decision !== 'reject' &&
-      (credit.decision === 'confirm' || (credit.decision === 'auto' && identity && merchant && timing && method));
+      (credit.decision === 'confirm' || (credit.decision === 'auto' && !credit.evidenceMismatch && identity && merchant && timing && method));
     const matched = [identity ? 'Reference' : '', merchant ? 'Merchant' : '', method ? 'Payment method' : '',
       timing ? 'Date window' : ''].filter(Boolean);
     const missing = [!identity ? 'Matching reference' : '', !merchant ? 'Matching merchant' : '',
@@ -28,6 +28,7 @@ export function verify(refund, credits, documents, today = new Date().toISOStrin
       method ? 'Payment method matches' : '',
       timing ? 'Date within matching window' : '',
       differentReference ? 'Different reference' : '',
+      credit.evidenceMismatch ? 'Entered details differ from extracted statement labels' : '',
       credit.decision === 'confirm' ? 'Confirmed by you' : '',
       credit.decision === 'reject' ? 'Rejected by you' : ''
     ].filter(Boolean).join(' · ');
@@ -65,7 +66,9 @@ export function verify(refund, credits, documents, today = new Date().toISOStrin
   } else if (received) {
     status = 'Partially Refunded';
     title = 'Refund amount discrepancy';
-    explanation = 'The accepted credits cover part of the expected refund. The difference is still pending.';
+    explanation = 'Recorded matching credits total INR ' + (received / 100).toLocaleString('en-IN') +
+      ' against INR ' + (refund.expected / 100).toLocaleString('en-IN') + ' expected. INR ' +
+      (pending / 100).toLocaleString('en-IN') + ' remains unverified.';
     action = 'Check for additional credits or ask the merchant about the remaining amount.';
     confidence = 'Matched credits';
   } else if (possible.length) {
@@ -89,6 +92,9 @@ export function verify(refund, credits, documents, today = new Date().toISOStrin
     explanation = 'Ask for an update and review a full statement. Available evidence is insufficient to assess whether the refund is missing.';
     action = 'Request a status update and a traceable refund reference.';
   } else if (refund.stage) status = refund.stage;
+  if (refund.merchantRefund != null && refund.merchantRefund !== refund.expected) {
+    explanation += ' The merchant-reported amount differs from the expected refund; review the confirmation.';
+  }
   if (refund.stage === 'Dispute in Progress' && pending) status = refund.stage;
   return { status, title, explanation, action, confidence, received, pending, coversWindow, excess,
     candidates: candidates.map(credit => ({ ...credit, counted: observed.some(item => item.id === credit.id) })),

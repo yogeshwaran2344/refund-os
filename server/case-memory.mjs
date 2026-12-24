@@ -29,6 +29,29 @@ export function createCaseMemory({ all, body, send, fail, assistant, communicati
       'The recorded milestone is ' + status + '.';
     const remaining = item.remaining == null ? 'The remaining amount is unknown until verification is set up.' :
       money(item.remaining) + ' remains unverified.';
+    if (/\b(when|date)\b/.test(q) && /\b(initiat\w*|issued|started)\b/.test(q)) {
+      return { answer:fields.initiated
+        ? 'The recorded refund initiation date is ' + fields.initiated + '. This does not establish bank receipt.'
+        : 'No refund initiation date is recorded in this case.',
+        sources:[source('Case details','case-details')] };
+    }
+    if (/\b(summar\w*|overview)\b/.test(q)) {
+      return { answer:(fields.merchant ? 'Merchant: ' + fields.merchant + '. ' : 'Merchant is unknown. ') +
+        (expected == null ? 'Expected amount is unknown. ' : 'Expected refund: ' + money(expected) + '. ') +
+        (item.bankReceived == null ? 'Bank verification has not started. ' : 'Matched bank credits: ' + money(item.bankReceived) + '. ') +
+        remaining + ' ' + item.recommendation,
+        sources:[source('Case summary','case-summary')] };
+    }
+    if (/\b(why|reason)\b/.test(q) && /\b(pending|unverified|partial\w*|credit|refund)\b/.test(q)) {
+      return { answer:(item.verification?.explanation || 'Verification has not started.') + ' ' + remaining,
+        sources:[source('Actual Refund Verification','verification')] };
+    }
+    if (/\b(missing|need|additional)\b/.test(q) && /\b(evidence|document\w*|proof|statement\w*)\b/.test(q)) {
+      return { answer:'Case evidence: ' + (item.documents.length ? item.documents.map(doc => doc.kind).join(', ') : 'none attached') +
+        '. ' + (item.documents.some(doc => doc.kind === 'Bank statement')
+          ? 'Review the statement period and recorded credits.' : 'A relevant bank statement is needed to verify bank receipt.'),
+        sources:[source('Evidence Management','evidence')] };
+    }
     if (/\b(contradict\w*|conflict\w*|inconsistent|disagree\w*)\b/.test(q)) {
       return history.conflicts.length
         ? { answer: history.conflicts.slice(-3).map(conflict => 'Messages #' + conflict.entries.join(' and #') + ': ' + conflict.reasons.join(' ')).join(' ') +
@@ -76,6 +99,13 @@ export function createCaseMemory({ all, body, send, fail, assistant, communicati
       return { answer: verified ? 'Verified bank credits cover the expected refund of ' + money(expected) + '.'
         : statusLine + ' The records do not establish that the full refund was received as a bank credit. ' + remaining,
         sources:[source(item.refundId ? 'Actual Refund Verification' : 'Case details',item.refundId ? 'verification' : 'case-details')] };
+    }
+    if (/\b(latest|last|recent)\b/.test(q) && /\b(update|event|activity|change)\b/.test(q)) {
+      const event = item.timeline.filter(entry => !entry.source?.includes('planned') &&
+        entry.created.slice(0,10) <= new Date().toISOString().slice(0,10)).at(-1);
+      return { answer:event ? 'Latest recorded update: ' + (event.type === 'stage' ? stages.get(event.stage) :
+        event.type === 'evidence' ? 'Evidence attached' : event.description) + ' (' + event.created.slice(0,10) + ').'
+        : 'No updates are recorded for this case.', sources:[source('Case history','journey')] };
     }
     if (/\b(latest|last|message|communication|promise\w*|request\w*)\b/.test(q) && !/\b(next|follow up|follow-up)\b/.test(q)) {
       return { answer: latest

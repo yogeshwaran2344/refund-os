@@ -32,4 +32,6 @@ Neon and Vercel free allowances have usage limits. Monitor usage and backups. Pr
 
 ## Tests and reports
 
+See [Feature improvement report](FEATURE-IMPROVEMENT-REPORT.md) for the latest workflow changes, limitations and deployment steps.
+
 Run `npm test` for the local workflow and cloud-worker tests. Run `npm --prefix frontend ci` followed by `npm --prefix frontend run build` for the frontend build. A live Neon integration must also be verified after configuration. The existing security and pilot reports describe the earlier local implementation.

@@ -97,8 +97,9 @@ export function createRecoveryAssistant(deps) {
     const fields = { ...saved.fields };
     const sources = { ...saved.sources };
     if (currentRefund) {
-      for (const key of ['merchant','category','orderId','original','expected','paid','cancelled','method','reference']) {
-        const value = ['original','expected'].includes(key) ? String(currentRefund[key] / 100) : currentRefund[key];
+      for (const key of ['merchant','category','orderId','original','expected','merchantRefund','paid','cancelled','initiated','method','reference']) {
+        const value = ['original','expected','merchantRefund'].includes(key)
+          ? currentRefund[key] == null ? '' : String(currentRefund[key] / 100) : currentRefund[key];
         if (String(fields[key] || '') !== String(value || '')) sources[key] = { type: value ? 'user' : 'unknown' };
         fields[key] = value;
       }
@@ -115,6 +116,7 @@ export function createRecoveryAssistant(deps) {
     else if (invalidated) recommendation = 'The saved verification no longer has sufficient bank credit evidence. Review the credits and update progress.';
     else if (stage !== 'resolved' && item.excess) recommendation = 'Review possible duplicate or excess credits before counting them.';
     else if (stage !== 'resolved' && item.bankReceived >= item.expected) recommendation = 'Bank credits cover the expected amount. Confirm the verified milestone or resolve the case.';
+    else if (stage !== 'resolved' && item.noncashReceived > 0 && item.pending === 0) recommendation = 'Noncash credits are recorded. Review the payment method and evidence before resolving the case.';
     else if (stage !== 'resolved' && item.received > 0) recommendation = 'Review the remaining balance and check for additional credits.';
     else if (supportedDue && supportedDue < today() && ['initiated','processing','awaiting','approved','follow-up'].includes(stage)) {
       recommendation = 'The supported date has passed. Ask the merchant for an update and check a complete statement.';
@@ -127,17 +129,22 @@ export function createRecoveryAssistant(deps) {
       textSuggestions: extractSuggestions(saved.notes || ''),
       timeline: [
         { type: 'case', description: 'Recovery intake started', created: record.created },
-          ...(currentRefund?.paid ? [{ type:'case', description:'Purchase date recorded', created:currentRefund.paid }] : []),
-          ...(currentRefund?.cancelled ? [{ type:'case', description:'Return or cancellation date recorded', created:currentRefund.cancelled }] : []),
-          ...(supportedDue ? [{ type:'case', description:'Expected refund date (merchant evidence)', created:supportedDue }] : []),
+          ...(currentRefund?.paid ? [{ type:'case', description:'Purchase payment', amount:currentRefund.original, source:'Case details', created:currentRefund.paid }] : []),
+          ...(currentRefund?.cancelled ? [{ type:'case', description:'Return or cancellation requested', source:'Case details', created:currentRefund.cancelled }] : []),
+          ...(currentRefund?.initiated ? [{ type:'case', description:'Refund initiation reported', amount:currentRefund.merchantRefund,
+            source:'Merchant claim · not bank credit', created:currentRefund.initiated }] : []),
+          ...(supportedDue ? [{ type:'case', description:'Expected refund date', source:'Merchant evidence · planned', created:supportedDue }] : []),
           ...(item?.candidates || []).filter(credit => credit.counted).map(credit => ({ type:'case',
-            description:'Bank credit counted · INR ' + (credit.amount / 100).toLocaleString('en-IN'), created:credit.date })),
-          ...(item?.reminders || []).map(reminder => ({ type:'case', description:reminder.completed ? 'Follow-up reminder completed' : 'Follow-up reminder scheduled', created:reminder.date })),
+            description:'Matched bank credit', amount:credit.amount, source:docs.find(doc => doc.id === credit.documentId)?.name || 'Bank statement',
+            documentId:credit.documentId, created:credit.date })),
+          ...(item?.reminders || []).map(reminder => ({ type:'case', description:reminder.completed ? 'Follow-up reminder completed' : 'Follow-up reminder scheduled',
+            source:'Reminder', created:reminder.date })),
         ...all('SELECT previous_stage AS previousStage,stage,note,created FROM assistant_events WHERE case_id=? ORDER BY id', record.id)
           .map(event => ({ ...event, type: 'stage' })),
-        ...all('SELECT id,created,confirmed FROM assistant_communications WHERE case_id=? ORDER BY id', record.id)
+        ...all('SELECT id,created,confirmed,source,analyzed FROM assistant_communications WHERE case_id=? ORDER BY id', record.id)
           .flatMap(entry => [
-            { type:'case',description:'Merchant message #' + entry.id + ' recorded',created:entry.created },
+            { type:'case',description:'Merchant message #' + entry.id + ' recorded',source:entry.source,recordedAt:entry.created,
+              created:JSON.parse(entry.analyzed).communicationDate || entry.created },
             ...(entry.confirmed ? [{ type:'case',description:'Merchant message #' + entry.id + ' reviewed',created:entry.confirmed }] : [])
           ]),
         ...docs.map(doc => ({ type: 'evidence', stage: doc.stage, name: doc.name, documentId: doc.id, created: doc.created })),
@@ -174,7 +181,9 @@ export function createRecoveryAssistant(deps) {
       reference: value => field(value, 100, 'refund reference'),
       original: value => String(amount(value, 'original amount') / 100),
       expected: value => String(amount(value, 'expected refund') / 100),
+      merchantRefund: value => String(amount(value, 'merchant refund amount') / 100),
       paid: value => date(value, 'purchase date'), cancelled: value => date(value, 'return date'),
+      initiated: value => date(value, 'refund initiation date'),
       due: value => date(value, 'expected refund date')
     };
     for (const [key, raw] of Object.entries(incoming)) {
@@ -347,8 +356,8 @@ export function createRecoveryAssistant(deps) {
           pending:Math.max(0,item.expected - item.bankReceived), verified, closed, attention:!closed && !verified && (due || view?.needsReview ||
           ['Partially Refunded','Discrepancy Detected','Follow-up Required','Dispute in Progress'].includes(status)) });
       const history = view ? view.timeline : all('SELECT description,created FROM activity WHERE refund_id=? ORDER BY id',row.id);
-      for (const event of history.slice(-8)) {
-        updates.push({ href, merchant:item.merchant, created:event.created, description:event.type === 'stage'
+      for (const event of history.filter(entry => entry.recordedAt).concat(history.slice(-8))) {
+        updates.push({ href, merchant:item.merchant, created:event.recordedAt || event.created, description:event.type === 'stage'
           ? 'Milestone recorded: ' + byStage.get(event.stage)?.[1]
           : event.type === 'evidence' ? 'Evidence attached' : event.description });
       }

@@ -46,9 +46,21 @@ test('assistant guides drafts, checks ownership and verifies money before record
     returnReference: 'RETURN-1234', reference: 'REFUND-1234' };
   await alice('refund-assistant', 'POST', { fields: { ...common, expected: '200' } }, 400);
   await alice('refund-assistant', 'POST', { fields: common, activate: true }, 400);
-  const complete = await alice('refund-assistant', 'POST', { fields: common, activate: true, confirm: true }, 201);
+  const complete = await alice('refund-assistant', 'POST', { fields: { ...common, merchantRefund:'90', initiated:date(-10) }, activate: true, confirm: true }, 201);
   assert.ok(complete.refundId);
   assert.equal(complete.stage, 'requested');
+  assert.equal(complete.fields.merchantRefund,'90');
+  assert.equal(complete.fields.initiated,date(-10));
+  assert.equal(complete.received,0);
+  assert.match(complete.verification.explanation,/merchant-reported amount differs/i);
+  const questionRoot = 'refund-assistant/' + complete.id + '/questions';
+  assert.match((await alice(questionRoot,'POST',{ question:'When was the refund initiated?' })).answer,new RegExp(date(-10)));
+  assert.match((await alice(questionRoot,'POST',{ question:'Why is my refund still pending?' })).answer,/unverified/i);
+  assert.match((await alice(questionRoot,'POST',{ question:'What evidence do I need?' })).answer,/bank statement/i);
+  await bob(questionRoot,'POST',{ question:'When was the refund initiated?' },404);
+  for (const asset of ['/case-layout.js','/workspace-theme.css','/app.js']) {
+    assert.equal((await fetch(origin + asset)).status,200,asset);
+  }
   assert.equal(complete.timeline.filter(event => event.type === 'stage').length, 1);
   await alice('refund-assistant', 'POST', { fields: common }, 409);
   await bob('refund-assistant/' + complete.id, 'GET', undefined, 404);

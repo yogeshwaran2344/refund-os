@@ -226,6 +226,7 @@ function refundInput(input) {
     transaction: field(input.transaction, 100, 'transaction ID'), orderId: field(input.orderId, 100, 'order ID'),
     method: choice(input.method, methods, 'payment method'), original: amount(input.original, 'original payment amount'),
     expected: amount(input.expected, 'expected refund amount'), paid: date(input.paid, 'payment date', true),
+    merchantRefund: input.merchantRefund ? amount(input.merchantRefund, 'merchant refund amount') : null,
     cancelled: date(input.cancelled, 'cancellation date'), initiated: date(input.initiated, 'initiation date'),
     reference: field(input.reference, 100, 'refund reference'), due: date(input.due, 'expected credit date'),
     description: field(input.description, 3000, 'description'), stage: choice(input.stage || 'Submitted', stages, 'case stage')
@@ -247,9 +248,17 @@ function summary(row, user, detail = false, persist = true) {
   const docs = docsFor(row.id);
     const credits = all('SELECT id, document_id, details FROM credits WHERE refund_id=? AND user_id=? ORDER BY id', row.id, user.id).map(credit => {
       const value = parse(credit.details);
-      const supported = docs.some(doc => doc.id === credit.document_id && doc.kind === 'Bank statement' && doc.user_id === user.id);
+      const statement = docs.find(doc => doc.id === credit.document_id && doc.kind === 'Bank statement' && doc.user_id === user.id);
+      const labels = statement ? parse(statement.extracted).suggestions || {} : {};
+      const normalized = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const evidenceMismatch = Boolean(
+        (labels.creditAmount && Math.round(Number(labels.creditAmount.value) * 100) !== value.amount) ||
+        (labels.creditDate && labels.creditDate.value !== value.date) ||
+        (labels.bankReference && normalized(labels.bankReference.value) !== normalized(value.reference))
+      );
+      const supported = Boolean(statement);
       return { ...value, decision: supported || (user.demo && value.illustrative) ? value.decision : 'reject',
-        id: credit.id, documentId: credit.document_id };
+        id: credit.id, documentId: credit.document_id, evidenceMismatch };
     });
   const components = parse(get('SELECT details FROM recovery_details WHERE refund_id=?', row.id)?.details || '{}').components || [];
   const result = reconcileSplit(refund, verify(refund, credits, docs, today(), user.tolerance, components), docs, components);
@@ -286,7 +295,7 @@ function summary(row, user, detail = false, persist = true) {
     if (confirmations.length > 1) warnings.push('More than one refund confirmation is attached. Check whether the files refer to the same credit or document separate payments.');
     const dates = confirmations.map(doc => parse(doc.extracted).suggestions.initiated?.value).filter(Boolean);
     if (new Set([...dates, refund.initiated].filter(Boolean)).size > 1) warnings.push('Refund dates differ across the case and extracted evidence. Review the original documents.');
-      const promised = confirmations.map(doc => parse(doc.extracted).suggestions.expected?.value)
+      const promised = confirmations.map(doc => parse(doc.extracted).suggestions.merchantRefund?.value)
         .filter(value => value != null && /^\d+(\.\d{1,2})?$/.test(String(value))).map(value => Math.round(Number(value) * 100));
       if (promised.some(value => value !== refund.expected)) warnings.push('An extracted merchant refund amount differs from the expected amount. Check the original confirmation.');
     return { ...record, candidates, warnings, documents: docs.map(d => ({ ...d, extracted: parse(d.extracted) })),
@@ -648,7 +657,10 @@ async function api(req, res, url) {
   }
   if (!section && method === 'GET') return send(res, { ...summary(row, user, true), assistantId: assistant.linkedId(id, user) });
   if (!section && method === 'PATCH') {
-    const updated = refundInput(await body(req));
+    const input = await body(req);
+    const previous = parse(row.details);
+    if (!Object.hasOwn(input, 'merchantRefund') && previous.merchantRefund != null) input.merchantRefund = String(previous.merchantRefund / 100);
+    const updated = refundInput(input);
     const components = parse(get('SELECT details FROM recovery_details WHERE refund_id=?', id)?.details || '{}').components || [];
     if (components.reduce((sum, component) => sum + component.paid, 0) > updated.original ||
         components.reduce((sum, component) => sum + component.expected, 0) > updated.expected) {
@@ -760,6 +772,10 @@ const memory = createCaseMemory({ all, body, send, fail, assistant, communicatio
 const pilot = createPilot({ db, all, get, run, body, send, fail, throttle, digest, audit, summary, owned });
 const staticFiles = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'],
   '/privacy': ['privacy.html', 'text/html'], '/terms': ['terms.html', 'text/html'], '/communications.js': ['communications.js', 'text/javascript'], '/refund-assistant.js': ['refund-assistant.js', 'text/javascript'], '/pilot.js': ['pilot.js', 'text/javascript'], '/recovery.js': ['recovery.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] };
+Object.assign(staticFiles, {
+  '/case-layout.js': ['case-layout.js', 'text/javascript'],
+  '/workspace-theme.css': ['workspace-theme.css', 'text/css']
+});
 export const server = createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
