@@ -135,30 +135,35 @@ export function refundAssistantUI({ api, state, input, textarea, submit, link, b
 
   async function view(route, onCase) {
     if (route === 'refund-assistant/new') return pageHead('Start Recovery', 'Tell us what you returned or cancelled, or enter the details manually.', listLink()) +
-      `<section class="panel padded roomy"><form id="assistant-create">
+      `<section class="panel padded roomy intake-panel"><div class="eyebrow muted-eyebrow">NEW RECOVERY</div><h2>How would you like to start?</h2>
+      <p>Choose a starting point. You can review details and upload evidence in the next step.</p><form id="assistant-create">
+        <div class="intake-choices"><label class="intake-choice"><input type="radio" name="intakeMode" value="describe" checked><span><strong>Describe what happened</strong><small>Write a short description to help fill in your case.</small></span></label>
+        <label class="intake-choice"><input type="radio" name="intakeMode" value="manual"><span><strong>Enter details manually</strong><small>Start with a blank case and answer the guided questions.</small></span></label></div>
+        <div data-intake-notes>
         ${textarea('notes', 'What happened? (optional)', '', 'maxlength="3000" placeholder="I returned my order after it arrived damaged…"' )}
         <p>You can upload evidence and review any extracted values before starting verification. RefundOS helps you track the outcome. The merchant or payment provider decides whether to issue the refund.</p>
-        <div class="form-actions">${submit('Continue')}</div>
+        </div><div class="form-actions">${submit('Continue')}</div>
       </form></section>`;
     if (!stages.length || route === 'refund-assistant') {
       const result = await api('refund-assistant');
       stages = result.stages;
       if (route === 'refund-assistant') {
-        const unassigned = await api('recovery/vault?unassigned=1');
-        const cards = items => items.map(item => `<article class="panel padded roomy"><div class="section-head"><div>
-          <h3>${esc(item.fields.merchant || 'Recovery draft')}</h3><p>${esc(item.fields.product || '')}</p></div>
-          ${badge(item.needsReview ? 'Verification needs review' : item.refundId ? title(item.stage) : 'Draft')}</div>
-          <p>${esc(item.recommendation)}</p>${item.remaining !== null ? `<p>Remaining unverified · ${money(item.remaining)}</p>` : ''}
-          ${link(pathOf(item.id), 'Open case', 'button outline')}</article>`).join('');
-        return pageHead('My Recovery Cases', 'Track returns, review evidence, and see what to do next.', start()) +
-          [['Active recovery cases', result.cases.filter(item => item.refundId && item.stage !== 'resolved')],
-            ['Drafts', result.cases.filter(item => !item.refundId)],
-            ['Resolved cases', result.cases.filter(item => item.refundId && item.stage === 'resolved')]]
-            .map(([label, items]) => items.length || label === 'Active recovery cases'
-              ? '<section><h2>' + label + '</h2>' + (items.length ? '<div class="assistant-cards">' + cards(items) + '</div>' : '<p>No active recovery cases yet.</p>') + '</section>' : '')
-            .join('') + (result.existing.length ? '<section><h2>Existing refunds</h2>' + result.existing.map(item =>
-              '<a class="recovery-link" href="#case/' + item.id + '"><strong>' + esc(item.merchant) + '</strong><span>Open case</span></a>').join('') + '</section>' : '') + (unassigned.length ? '<section class="panel padded roomy"><h2>Unassigned evidence</h2><ul>' +
-              unassigned.map(doc => '<li><a href="/api/documents/' + doc.id + '">' + esc(doc.name) + '</a> · ' + esc(doc.kind) + '</li>').join('') + '</ul></section>' : '');
+        const { cases } = await api('refund-assistant/dashboard');
+        const cards = cases.map((item,index) => {
+          const percent = item.expected > 0 && item.received != null ? Math.min(100,Math.max(0,Math.round(item.received / item.expected * 100))) : 0;
+          return `<article class="panel library-card" data-case-row data-index="${index}" data-attention="${Boolean(item.attention)}" data-verified="${Boolean(item.verified)}" data-amount="${Number(item.pending) || 0}" data-merchant="${esc(item.merchant)}" data-search="${esc(item.merchant + ' ' + (item.orderId || ''))}">
+            <div class="section-head"><span class="merchant-monogram">${esc((item.merchant || '?').slice(0,1).toUpperCase())}</span>${badge(item.status)}</div>
+            <h3>${esc(item.merchant)}</h3><p>${esc(item.orderId || 'Order ID unknown')}</p>
+            <div class="library-amount"><span>Unverified</span><strong>${item.pending == null ? 'Unknown' : money(item.pending)}</strong></div>
+            ${item.expected != null ? `<div class="credit-progress" role="img" aria-label="${percent}% verified"><span style="width:${percent}%"></span></div><small>${percent}% counted as bank credit</small>` : ''}
+            <p class="library-action">${esc(item.recommendation || 'Review case')}</p><a class="button outline" href="#${esc(item.href)}">Open case →</a></article>`;
+        }).join('');
+        return pageHead('My Refunds', 'Browse your cases, balances and next steps.', start()) + `<div data-case-browser>
+          <div class="case-toolbar library-toolbar"><div class="filter-tabs" aria-label="Filter cases">${[['all','All'],['attention','Needs attention'],['verified','Verified']].map(([key,label],i) => `<button type="button" data-overview-filter="${key}" aria-pressed="${i === 0}">${label}</button>`).join('')}</div>
+          <label class="case-search"><span class="sr-only">Search cases</span><input type="search" data-case-search placeholder="Search merchant or order"></label>
+          <label class="case-sort"><span class="sr-only">Sort cases</span><select data-case-sort><option value="recent">Recent</option><option value="amount">Unverified amount</option><option value="merchant">Merchant A–Z</option></select></label></div>
+          <div class="library-grid" data-case-list>${cards}</div>${cases.length ? '' : '<p class="body-copy">No refund cases yet. Start a recovery to add one.</p>'}
+          <p class="filter-empty" data-filter-empty hidden>No cases match your filters.</p><div class="case-result-count" data-result-count aria-live="polite">${cases.length} cases</div></div>`;
       }
     }
     const [item, communication] = await Promise.all([api(route), messages.view(Number(route.split('/')[1]))]);
@@ -185,7 +190,7 @@ export function refundAssistantUI({ api, state, input, textarea, submit, link, b
       return;
     }
     if (form.id === 'assistant-create') {
-      const item = await api('refund-assistant', 'POST', { notes: values.notes });
+      const item = await api('refund-assistant', 'POST', { notes: values.intakeMode === 'manual' ? '' : values.notes });
       go(pathOf(item.id));
       return;
     }

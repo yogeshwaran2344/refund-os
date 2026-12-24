@@ -42,3 +42,27 @@ test('guided cases render the same five sections for drafts and active cases', a
   assert.match(draft,/Complete the case details/);
   assert.match(draft,/Review case information/);
 });
+
+test('refund library and intake expose interactive controls', async () => {
+  const calls = [];
+  const api = async (path, method, body) => {
+    calls.push({ path, method, body });
+    if (path === 'refund-assistant/dashboard') return { cases:[{ merchant:'Acme', orderId:'ORDER1', href:'case/1',
+      status:'Partially Refunded', expected:500000, received:350000, pending:150000, attention:true }] };
+    if (method === 'POST') return { id:2 };
+    return { stages:[] };
+  };
+  const render = value => String(value ?? '');
+  let destination;
+  const ui = refundAssistantUI({ api, state:{}, input:render, textarea:render, submit:render, link:render,
+    button:render, pageHead:render, esc:render, money:render, date:render, badge:render, go:value => { destination = value; } });
+  const library = await ui.view('refund-assistant', () => {});
+  assert.match(library,/data-case-search/);
+  assert.match(library,/data-case-row/);
+  assert.match(library,/data-search="Acme ORDER1"/);
+  const intake = await ui.view('refund-assistant/new', () => {});
+  assert.match(intake,/name="intakeMode" value="manual"/);
+  await ui.handleForm({ id:'assistant-create', dataset:{} },{ intakeMode:'manual', notes:'ignored' });
+  assert.equal(calls.at(-1).body.notes,'');
+  assert.equal(destination,'refund-assistant/2');
+});
